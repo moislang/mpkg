@@ -1,0 +1,38 @@
+package mpkg
+
+import mpkg.PackageCatalog
+
+func main(): int {
+    let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let catalog = PackageCatalog()
+    let low = "demo.lib 1.2.0 Value " + abc + " demo.math ^0.2.0\n"
+    let high = "demo.lib 1.10.0 Value " + abc + " demo.math ^0.3.0\n"
+    let first = "demo.math 0.2.9 Answer " + abc + "\n"
+    let second = "demo.math 0.3.0 Answer " + abc + "\n"
+    let rows = catalog.split(high + first + low + second,10)
+    if packageDifferent(catalog.resolve(rows,"demo.lib ^1.0.0"), high + second) { return 4 }
+    if packageDifferent(catalog.resolve(rows,"demo.lib ^1.0.0 demo.math 0.2.9"), low + first) { return 5 }
+    if packageDifferent(catalog.resolve(rows,"demo.lib 1.10.0 demo.math ^0.2.0"), "") { return 6 }
+    let cycle = catalog.split(low + "demo.math 0.2.0 Answer " + abc + " demo.lib ^1.0.0",10)
+    if packageDifferent(catalog.resolve(cycle,"demo.lib ^1.0.0"), "") { return 7 }
+    if catalog.validRow("demo 1.0.0 ../Bad " + abc) || catalog.validRow("demo 1.0.0 Good bad") { return 8 }
+    if catalog.version("01.0.0",false) >= 0 || catalog.version("1.0",false) >= 0 { return 9 }
+    let pair = abc + "," + abc
+    if catalog.validRow("demo 1.0.0 Left,Right " + pair) {
+        if catalog.validRow("demo 1.0.0 Left,Left " + pair) { return 11 }
+        if catalog.validRow("demo 1.0.0 Left,Right " + abc) { return 12 }
+        if catalog.validRow("demo 1.0.0 Left,../Right " + pair) { return 13 }
+        if catalog.validRow("demo 1.0.0 Left,,Right " + pair) { return 14 }
+    } else { return 10 }
+    if catalog.validName("moilang.library.foo") || catalog.validName("mois.compiler") { return 15 }
+    if catalog.validName("demo..lib") || catalog.validName("demo.3lib") { return 16 }
+    if packageDifferent(catalog.resolve(rows,"demo.lib"),"") { return 17 }
+    if packageDifferent(catalog.resolve(catalog.split("broken",10),"demo.lib ^1.0.0"),"") { return 18 }
+    return 0
+}
+
+func packageDifferent(left: string, right: string): bool {
+    let catalog = PackageCatalog()
+    if catalog.sameString(left,right) { return false }
+    return true
+}

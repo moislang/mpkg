@@ -1,0 +1,256 @@
+package mpkg
+
+// Adapted from moislang/moil. The resolver has no filesystem or network dependencies.
+class PackageCatalog {
+    public method sameString(left: string, right: string): bool {
+        let a = textBytes(left)
+        let b = textBytes(right)
+        if a.len() != b.len() { return false }
+        var i = 0
+        while i < a.len() {
+            if a[i] != b[i] { return false }
+            i = i + 1
+        }
+        return true
+    }
+
+    private method underPackage(name: int[], root: int[]): bool {
+        if name.len() < root.len() { return false }
+        var i = 0
+        while i < root.len() {
+            if name[i] != root[i] { return false }
+            i = i + 1
+        }
+        return name.len() == root.len() || name[root.len()] == 46
+    }
+
+    private method isIdentifier(bytes: int[], start: int, count: int): bool {
+        if count == 0 { return false }
+        var index = 0
+        while index < count {
+            let code = bytes[start + index]
+            let letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code == 95
+            let digit = code >= 48 && code <= 57
+            if invalid(letter) && (invalid(digit) || index == 0) { return false }
+            index = index + 1
+        }
+        return true
+    }
+
+    // Identifiers separated by single dots: `com.example.models`.
+    private method isQualifiedName(bytes: int[]): bool {
+        var start = 0
+        var index = 0
+        while index <= bytes.len() {
+            if index == bytes.len() || bytes[index] == 46 {
+                if invalid(isIdentifier(bytes, start, index - start)) { return false }
+                start = index + 1
+            }
+            index = index + 1
+        }
+        return true
+    }
+    private method invalid(value: bool): bool {
+        if value { return false }
+        return true
+    }
+    public method split(value: string, separator: int): string[] {
+        let data = textBytes(value)
+        var fields: string[] = []
+        var field: int[] = []
+        var index = 0
+        while index <= data.len() {
+            if index == data.len() || data[index] == separator || data[index] == 13 || (separator == 32 && (data[index] == 10 || data[index] == 9)) {
+                if field.len() > 0 { fields.push(bytesText(field)) }
+                var empty: int[] = []
+                field = empty
+            } else {
+                field.push(data[index])
+            }
+            index = index + 1
+        }
+        return fields
+    }
+
+    public method version(value: string, constraint: bool): int {
+        let data = textBytes(value)
+        var index = 0
+        if constraint && data.len() > 0 && data[0] == 94 { index = 1 }
+        var number = 0
+        var part = 0
+        var digits = 0
+        var total = 0
+        while index <= data.len() {
+            if index == data.len() || data[index] == 46 {
+                if digits == 0 || part > 2 { return -1 }
+                number = number * 10000 + total
+                total = 0
+                digits = 0
+                part = part + 1
+            } else {
+                if data[index] < 48 || data[index] > 57 || digits >= 4 || (digits > 0 && total == 0) { return -1 }
+                total = total * 10 + data[index] - 48
+                digits = digits + 1
+            }
+            index = index + 1
+        }
+        if part != 3 { return -1 }
+        return number
+    }
+
+    private method matches(actual: int, requested: string): bool {
+        let minimum = version(requested, true)
+        if actual == minimum { return true }
+        let data = textBytes(requested)
+        if actual < minimum || data[0] != 94 { return false }
+        if minimum >= 100000000 { return actual / 100000000 == minimum / 100000000 }
+        if minimum >= 10000 { return actual / 10000 == minimum / 10000 }
+        return false
+    }
+
+    public method validName(name: string): bool {
+        let data = textBytes(name)
+        return data.len() > 0 && data.len() <= 128 && isQualifiedName(data) && invalid(underPackage(data, textBytes("mois.compiler"))) && invalid(underPackage(data, textBytes("moilang.library")))
+    }
+
+    public method requirements(fields: string[], start: int): bool {
+        var index = start
+        while index < fields.len() {
+            if index + 1 >= fields.len() || invalid(validName(fields[index])) || version(fields[index + 1], true) < 0 { return false }
+            index = index + 2
+        }
+        return true
+    }
+
+    public method validRow(row: string): bool {
+        let fields = split(row, 32)
+        if fields.len() < 4 || invalid(validName(fields[0])) || version(fields[1], false) < 0 { return false }
+        let symbols = split(fields[2],44)
+        let hashes = split(fields[3],44)
+        if symbols.len() == 0 || symbols.len() > 64 || symbols.len() != hashes.len() { return false }
+        var names = ""
+        var digests = ""
+        var file = 0
+        while file < symbols.len() {
+            if invalid(validFile(symbols[file],hashes[file])) { return false }
+            var other = 0
+            while other < file {
+                if sameString(symbols[file],symbols[other]) { return false }
+                other = other + 1
+            }
+            if file > 0 { names = names + ","; digests = digests + "," }
+            names = names + symbols[file]
+            digests = digests + hashes[file]
+            file = file + 1
+        }
+        return sameString(fields[2],names) && sameString(fields[3],digests) && requirements(fields, 4)
+    }
+
+    public method validFile(name: string, digest: string): bool {
+        let symbol = textBytes(name)
+        if symbol.len() > 96 || invalid(isIdentifier(symbol, 0, symbol.len())) { return false }
+        let hash = textBytes(digest)
+        if hash.len() != 64 { return false }
+        var index = 0
+        while index < 64 {
+            let digit = hash[index]
+            if (digit < 48 || digit > 57) && (digit < 97 || digit > 102) { return false }
+            index = index + 1
+        }
+        return true
+    }
+
+    public method find(rows: string[], name: string, release: string): int {
+        var index = 0
+        while index < rows.len() {
+            let fields = split(rows[index], 32)
+            if sameString(fields[0], name) && (sameString(release, "") || sameString(release, fields[1])) { return index }
+            index = index + 1
+        }
+        return -1
+    }
+
+    public method resolve(rows: string[], direct: string): string {
+        if invalid(requirements(split(direct,32),0)) { return "" }
+        var index = 0
+        while index < rows.len() {
+            if invalid(validRow(rows[index])) { return "" }
+            index = index + 1
+        }
+        return solve(rows,direct,"",0)
+    }
+
+    // Rebuild constraints from the selected prefix on each branch. Search
+    // newest first, retrying older compatible versions on transitive conflicts.
+    private method solve(rows: string[], direct: string, selected: string, depth: int): string {
+        if depth > 64 { return "" }
+        let chosen = split(selected, 10)
+        var wanted = ""
+        var requirement = ""
+        var group = -1
+        while group < chosen.len() {
+            var edges = split(direct, 32)
+            var pos = 0
+            if group >= 0 {
+                edges = split(chosen[group], 32)
+                pos = 4
+            }
+            while pos < edges.len() {
+                let hit = find(chosen, edges[pos], "")
+                if hit < 0 {
+                    if sameString(wanted, "") { wanted = edges[pos]; requirement = edges[pos + 1] }
+                } else {
+                    let target = split(chosen[hit], 32)
+                    if invalid(matches(version(target[1], false), edges[pos + 1])) { return "" }
+                }
+                pos = pos + 2
+            }
+            group = group + 1
+        }
+        if sameString(wanted, "") {
+            if cyclic(chosen) { return "" }
+            return selected
+        }
+        var ceiling = (1 << 50)
+        while ceiling > 0 {
+            var best = -1
+            var bestVersion = -1
+            var index = 0
+            while index < rows.len() {
+                let fields = split(rows[index], 32)
+                if sameString(fields[0], wanted) {
+                    let candidate = version(fields[1], false)
+                    if candidate < ceiling && candidate > bestVersion && matches(candidate, requirement) {
+                        best = index
+                        bestVersion = candidate
+                    }
+                }
+                index = index + 1
+            }
+            if best < 0 { return "" }
+            let result = solve(rows, direct, selected + rows[best] + "\n", depth + 1)
+            if invalid(sameString(result, "")) { return result }
+            ceiling = bestVersion
+        }
+        return ""
+    }
+
+    // Repeatedly remove leaves. A nonempty remainder is a cycle.
+    private method cyclic(rows: string[]): bool {
+        var remaining = rows
+        while remaining.len() > 0 {
+            var next: string[] = []
+            var index = 0
+            while index < remaining.len() {
+                let fields = split(remaining[index], 32)
+                var pos = 4
+                while pos < fields.len() && find(remaining, fields[pos], "") < 0 { pos = pos + 2 }
+                if pos < fields.len() { next.push(remaining[index]) }
+                index = index + 1
+            }
+            if next.len() == remaining.len() { return true }
+            remaining = next
+        }
+        return false
+    }
+}

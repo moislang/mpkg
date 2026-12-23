@@ -1,0 +1,5 @@
+mpkg — Moi package resolver
+Copyright 2026 Moislang contributors
+
+Adapted from the package catalog and identifier rules of moislang/moil,
+under the Apache License, Version 2.0.
