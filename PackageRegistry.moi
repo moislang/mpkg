@@ -62,10 +62,20 @@ class PackageRegistry {
         return false
     }
 
+    // A VM host can fetch one missing object and retry the read-only command.
+    // The original digest is always checked in Moi before cache insertion.
+    private method requestFile(file: string): bool {
+        if location == Runtime.environment("MPKG_VM_MIRROR") && location != "" {
+            Runtime.writeText(this.path("request"),file)
+            return false
+        }
+        return !this.transport.failed()
+    }
+
     public method load(): bool {
         if location == "" { return false }
         let index = this.path("index")
-        if !this.transport.exists(index) { return !this.transport.failed() }
+        if !this.transport.exists(index) { return this.requestFile("index") }
         let content = this.transport.read(index)
         if this.transport.failed() { return false }
         let entries = this.catalog.split(content, 10)
@@ -94,6 +104,23 @@ class PackageRegistry {
 
     public method resolve(direct: string): string {
         return this.catalog.resolve(available, direct)
+    }
+
+    public method latest(name: string): string {
+        if !this.load() { return "" }
+        var best = -1
+        var result = ""
+        var i = 0
+        while i < this.available.len() {
+            let fields = this.catalog.split(this.available[i],32)
+            let number = this.catalog.version(fields[1],false)
+            if fields[0] == name && number > best {
+                best = number
+                result = "^" + fields[1]
+            }
+            i = i + 1
+        }
+        return result
     }
 
     public method search(query: string): int {
@@ -202,7 +229,7 @@ class PackageRegistry {
     public method fetchFile(file: string, expected: string, destination: string): bool {
         if location == "" { return false }
         let path = this.path(file)
-        if !this.transport.exists(path) { return false }
+        if !this.transport.exists(path) { this.requestFile(file); return false }
         let source = this.transport.read(path)
         if this.transport.failed() || source == "" || !this.catalog.sameString(PackageDigest().digest(textBytes(source)), expected) { return false }
         return this.transport.write(destination, source) && PackageLock().verified(destination, expected)

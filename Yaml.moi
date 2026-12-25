@@ -24,7 +24,9 @@ class Yaml {
 
     // Project files use a flat mapping with portable names and paths.
     // Refuse YAML features that the compiler properties adapter cannot express.
-    public static method scalar(input: string): string {
+    public static method scalar(input: string): string { return Yaml.parse(input,false) }
+
+    public static method parse(input: string, constraint: bool): string {
         let data = textBytes(input)
         if data.len() == 0 { return "" }
         var i = 0
@@ -39,7 +41,7 @@ class Yaml {
             let b = data[i]
             let alpha = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
             let digit = b >= 48 && b <= 57
-            if !alpha && !digit && b != 46 && b != 45 && b != 95 && b != 47 && b != 44 && b != 43 { return "" }
+            if !(constraint && b == 94) && !alpha && !digit && b != 46 && b != 45 && b != 95 && b != 47 && b != 44 && b != 43 { return "" }
             value.push(b)
             i = i + 1
         }

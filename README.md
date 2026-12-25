@@ -27,7 +27,7 @@ mpkg run
 
 For the Windows VM, build the client once and use the PowerShell driver.
 Keep the image beside the script. The driver supplies directory creation
-and launches only Moil with the arguments planned by the Moi client.
+and launches Moil with the arguments planned by the Moi client.
 A packaged `moil.ps1` also supplies test discovery when available.
 
 ```powershell
@@ -51,7 +51,7 @@ directory. `new <name>` first creates a directory. Both refuse to overwrite
 an existing project. Hyphens in the name become underscores in the root
 package.
 
-The project manifest uses a flat YAML 1.2 mapping.
+The project manifest uses a restricted YAML 1.2 mapping.
 
 ```yaml
 formatVersion: 1
@@ -59,13 +59,20 @@ name: "demo-app"
 version: "0.1.0"
 rootPackage: "demo_app"
 sourceDir: "."
+dependencies:
+  demo.math: "^1.0.0"
 ```
 
 The version 1 reader accepts these keys plus `libraryPaths`. It requires
 `formatVersion` and `rootPackage`. Values use portable ASCII names and paths,
 with optional single or double quotes. Full-line comments are supported.
-Nested maps, aliases, escapes, duplicate keys and unknown keys are rejected.
-Dependencies and locks retain their existing `mod.deps` and `mod.lock` formats.
+Only `dependencies` supports nesting. Indent each package by two spaces.
+Aliases, escapes, duplicate keys and unknown keys are rejected.
+`mpkg add demo.math` selects the highest active release and saves its caret
+requirement. Supply an exact version as the second argument to pin it.
+The YAML mapping generates `mod.deps` for the compiler. When migrating an
+existing project, keep its declarations identical or use `mpkg add`.
+With no mapping, legacy projects keep their own `mod.deps`.
 Project commands refresh the generated `moislang.properties` for Moil.
 Edit the YAML and run `mpkg check` before using Moil directly. Projects with
 only a hand-written properties file still work. The adapter refuses to
@@ -113,7 +120,9 @@ class Extra { public constructor() {} public method value(): int { return 2 } }
 Publish with `mpkg publish demo.math 1.0.0 Answer.moi Extra.moi`.
 The publisher checks the first nonblank line after leading `//` comments
 for a matching `package` declaration. It reads direct dependencies from
-its own `mod.deps`.
+the project YAML or legacy `mod.deps`. In a YAML project `mpkg publish`
+exports its entry file using rootPackage and version. Use
+`mpkg publish --manifest Answer.moi Extra.moi` for explicit files.
 Use `mpkg search math` to list matching active releases. In a different,
 empty directory run `mpkg init example` and `mpkg add demo.math '^1.0.0'`.
 Replace the generated main file with this consumer.
@@ -126,7 +135,7 @@ func main(): int { return Answer().value() + Extra().value() }
 ```
 
 `mpkg fetch --locked --offline` checks the populated cache.
-`moil run Main.moi` returns 42. Commit `mod.deps` and `mod.lock` and ignore
+`moil run Main.moi` returns 42. Commit `mpkg.yaml` and `mod.lock` (legacy projects also need `mod.deps`) and ignore
 `.moil-*.moipkg`. After checkout, `mpkg fetch --locked` restores missing
 sources. `--locked` forbids lock creation. `--offline` requires a prepared
 lock and cache for declared dependencies. Stale locks require an explicit
@@ -149,7 +158,11 @@ It performs no version search.
 
 Use a single writer with the bootstrap VM. Native hosts with the matching
 runtime support a process-scoped registry lock and file replacement.
-Remote transfers need native process capture and a compatible
+Public reads default to the Moi development bucket. Override
+`MOIL_REGISTRY` with an HTTPS root or local directory. The Windows and
+Linux SDK adapters use curl to fetch only requested files. The raw VM
+uses local directories. Publishing always needs an explicit destination.
+Remote writes need native process capture and a compatible
 `/usr/bin/curl`. Configure an HTTPS registry and `MOIL_REGISTRY_TOKEN`
 for authenticated POST operations. For signed PUT, set
 `MOIL_BKTREGISTRY_ENDPOINT` to the same HTTPS root and provide the

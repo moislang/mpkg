@@ -14,6 +14,9 @@ class Project {
     public var source: string = "."
     public var libraries: string = ""
     public var manifest: string = "moislang.properties"
+    private var mapped: bool = false
+    private var request: string = ""
+    private var base: string = ""
     private var schema: bool = false
     private var seen: string[] = []
 
@@ -90,16 +93,50 @@ class Project {
         return true
     }
 
+    private method requirement(line: string): bool {
+        let catalog = PackageCatalog()
+        let pair = catalog.split(Strings.trimAscii(line),58)
+        if pair.len() != 2 || line != "  " + pair[0] + ":" + pair[1] || !Strings.startsWith(pair[1]," ") { return false }
+        let name = pair[0]
+        let constraint = Yaml.parse(Strings.trimAscii(pair[1]),true)
+        if !catalog.validName(name) || catalog.version(constraint,true) < 0 { return false }
+        if Strings.contains("\n" + this.request,"\n" + name + " ") { return false }
+        this.request = this.request + name + " " + constraint + "\n"
+        return true
+    }
+
+    public method withDependencies(fields: string[]): string {
+        var result = this.base + "dependencies:\n"
+        var i = 0
+        while i < fields.len() {
+            result = result + "  " + fields[i] + ": " + Yaml.quote(fields[i+1]) + "\n"
+            i = i + 2
+        }
+        return result
+    }
+
     public method load(): bool {
         if Runtime.fileExists(this.folder + "mpkg.yaml") { this.manifest = "mpkg.yaml" }
         if !Runtime.fileExists(this.folder + this.manifest) { return false }
         let catalog = PackageCatalog()
         let lines = catalog.split(this.read(this.manifest),10)
+        var nested = false
         var i = 0
         while i < lines.len() {
-            if this.manifest == "mpkg.yaml" && Strings.trimAscii(lines[i]) != "" &&
-                (Strings.startsWith(lines[i]," ") || Strings.startsWith(lines[i],"\t")) { return false }
-            if !this.property(Strings.trimAscii(lines[i])) { return false }
+            let raw = lines[i]
+            let line = Strings.trimAscii(raw)
+            if this.manifest == "mpkg.yaml" && line == "dependencies:" && raw == line {
+                if this.mapped { return false }
+                this.mapped = true
+                nested = true
+            } else if this.manifest == "mpkg.yaml" && line != "" && !Strings.startsWith(line,"#") &&
+                      (Strings.startsWith(raw," ") || Strings.startsWith(raw,"\t")) {
+                if !nested || !Strings.startsWith(raw,"  " + line) || !this.requirement("  " + line) { return false }
+            } else {
+                if line != "" && !Strings.startsWith(line,"#") { nested = false }
+                this.base = this.base + raw + "\n"
+                if !this.property(line) { return false }
+            }
             i = i + 1
         }
         if this.name == "" { this.name = this.root }
@@ -112,8 +149,17 @@ class Project {
         var body = marker + "project.name = " + this.name + "\nproject.version = " + this.version
         body = body + "\nroot.package = " + this.root + "\nsource.dir = " + this.source + "\n"
         if this.libraries != "" { body = body + "library.paths = " + this.libraries + "\n" }
-        if current == body { return true }
         if Runtime.fileExists(path) && !Strings.startsWith(current,marker) { return false }
+        let generated = "# mod.deps generated from dependencies\n"
+        if this.mapped || Strings.contains(current,generated) {
+            let previous = this.read("mod.deps")
+            if !Strings.contains(current,generated) && previous != "" && previous != this.request { return false }
+            if previous != this.request || !Runtime.fileExists(this.folder + "mod.deps") {
+                if !Runtime.writeText(this.folder + "mod.deps",this.request) { return false }
+            }
+            if this.mapped { body = body + generated }
+        }
+        if current == body { return true }
         return Runtime.writeText(path,body)
     }
 

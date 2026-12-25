@@ -58,4 +58,33 @@ if [ "$mode" = native ]; then
     mpkg run --package other || status=$?
     test "$status" = 42
 fi
+mkdir "$work/yaml"
+cd "$work/yaml"
+export MOIL_REGISTRY="$work/app/registry"
+mpkg init sample
+mpkg publish demo.base 1.2.0 ../app/Values.moi
+mpkg publish demo.base 1.10.0 ../app/Values.moi
+mpkg publish demo.base 2.0.0 ../app/Values.moi
+mpkg withdraw demo.base 2.0.0
+mpkg add demo.base
+grep -Fq '  demo.base: "^1.10.0"' mpkg.yaml
+grep -Fq 'demo.base 1.10.0 Values ' mod.lock
+mpkg fetch --locked --offline
+mpkg publish
+grep -Fq 'sample 0.1.0 Main ' "$MOIL_REGISTRY/index"
+cp mpkg.yaml saved
+if mpkg add missing; then exit 1; fi
+cmp saved mpkg.yaml
+printf '  demo.base: "1.0.0"\n' >>mpkg.yaml
+if mpkg fetch; then exit 1; fi
+sed 's/\^1\.10\.0/1.0.0/' saved >mpkg.yaml
+if mpkg fetch --locked; then exit 1; fi
+mpkg update
+grep -Fq 'demo.base 1.0.0 Values ' mod.lock
+mkdir "$work/conflict"
+cd "$work/conflict"
+printf 'formatVersion: 1\nrootPackage: app\ndependencies:\n  demo.base: "^1.0.0"\n' >mpkg.yaml
+printf 'other 1.0.0\n' >mod.deps
+if mpkg fetch; then exit 1; fi
+grep -Fxq 'other 1.0.0' mod.deps
 echo 'mpkg contracts passed'

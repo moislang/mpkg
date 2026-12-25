@@ -18,10 +18,11 @@ class PackageClient {
         Console.printline("usage: mpkg <command> [options]")
         Console.printline("  init [name] | new <name> | metadata --format-version 1")
         Console.printline("  check | build | run | test [--locked] [--offline] [--package root] [--plan] [--release] [-- args...]")
-        Console.printline("  add <name> <version-or-caret>")
+        Console.printline("  add <name> [version-or-caret]")
         Console.printline("  update")
         Console.printline("  fetch [--offline] [--locked]")
-        Console.printline("  publish <name> <version> <File.moi>...")
+        Console.printline("  publish [<name> <version> <File.moi>...]")
+        Console.printline("  publish --manifest <File.moi>...")
         Console.printline("  search [name-fragment]")
         Console.printline("  withdraw <name> <version>")
     }
@@ -32,6 +33,14 @@ class PackageClient {
     }
 
     private method registry(): PackageRegistry {
+        var root = Runtime.environment("MOIL_REGISTRY")
+        let mirror = Runtime.environment("MPKG_VM_MIRROR")
+        if mirror != "" { root = mirror }
+        if root == "" { root = "https://pub-aad4f2f2b08d47fe9c3ea1c04b421152.r2.dev/v1" }
+        return PackageRegistry(root,transport)
+    }
+
+    private method publisher(): PackageRegistry {
         return PackageRegistry(Runtime.environment("MOIL_REGISTRY"), transport)
     }
 
@@ -81,11 +90,24 @@ class PackageClient {
         if this.cache(folder, source, rows, false) != 0 { return 1 }
         let io = RegistryTransport()
         let previous = this.direct(folder)
-        if changeManifest && !io.write(folder + "mod.deps", request) { return this.error("cannot write mod.deps") }
+        let project = Project(folder)
+        let yaml = changeManifest && Runtime.fileExists(folder + "mpkg.yaml")
+        var original = ""
+        if yaml {
+            if !project.load() { return this.error("invalid mpkg.yaml") }
+            original = project.read("mpkg.yaml")
+            if !io.write(folder + "mpkg.yaml",project.withDependencies(fields)) { return this.error("cannot write mpkg.yaml") }
+        }
+        if changeManifest && !io.write(folder + "mod.deps", request) {
+            if yaml { io.write(folder + "mpkg.yaml",original) }
+            return this.error("cannot write mod.deps")
+        }
         if !io.write(folder + "mod.lock", pinned) {
+            if yaml && !io.write(folder + "mpkg.yaml",original) { return this.error("cannot restore mpkg.yaml") }
             if changeManifest && !io.write(folder + "mod.deps", previous) { return this.error("cannot restore mod.deps") }
             return this.error("cannot write mod.lock")
         }
+        if yaml && !Project(folder).load() { return this.error("cannot refresh compiler inputs") }
         return 0
     }
 
@@ -149,16 +171,36 @@ class PackageClient {
         }
         if command == "withdraw" && args.len() == 3 {
             var empty: string[] = []
-            return this.registry().change(args, empty)
+            return this.publisher().change(args, empty)
+        }
+        if command == "publish" && (args.len() == 1 || (args.len() >= 3 && args.len() <= 66 && args[1] == "--manifest")) {
+            let project = Project("")
+            if !project.load() || project.manifest != "mpkg.yaml" { return this.error("expected mpkg.yaml") }
+            let fields = PackageCatalog().split(this.direct(""),32)
+            var release = ["publish",project.root,project.version]
+            if args.len() == 1 { release.push(project.entry()) }
+            var i = 2
+            while i < args.len() {
+                release.push(args[i])
+                i = i + 1
+            }
+            return this.publisher().change(release,fields)
         }
         if command == "publish" && args.len() >= 4 && args.len() <= 67 {
+            if Runtime.fileExists("mpkg.yaml") && !Project("").load() { return this.error("invalid mpkg.yaml") }
             let fields = PackageCatalog().split(this.direct(""), 32)
-            return this.registry().change(args, fields)
+            return this.publisher().change(args, fields)
         }
-        if command == "fetch" || (command == "add" && args.len() == 3) || (command == "update" && args.len() == 1) {
+        if command == "fetch" || (command == "add" && (args.len() == 2 || args.len() == 3)) || (command == "update" && args.len() == 1) {
             if Runtime.fileExists("mpkg.yaml") && !Project("").load() { return this.error("invalid mpkg.yaml") }
             if !Runtime.fileExists("moislang.properties") { return this.error("missing moislang.properties") }
             if command == "fetch" { return this.fetchCommand(args) }
+            if command == "add" && args.len() == 2 {
+                if !PackageCatalog().validName(args[1]) { return this.error("invalid package name") }
+                let latest = this.registry().latest(args[1])
+                if latest == "" { return this.error("no active release or unavailable registry") }
+                return this.add(args[1],latest)
+            }
             if command == "add" { return this.add(args[1], args[2]) }
             return this.update("", this.direct(""), false)
         }

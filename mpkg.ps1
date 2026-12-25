@@ -6,6 +6,38 @@ $image = Join-Path $PSScriptRoot 'mpkg.mlbc'
 if (!(Test-Path -LiteralPath $image -PathType Leaf)) {
     throw 'Build the client first with moil build Main.moi -o mpkg.mlbc'
 }
+# Only the Moi resolver chooses object names. No credentials or redirects.
+function Invoke-MpkgClient {
+    $arguments = $args
+    $url = $env:MOIL_REGISTRY
+    if (!$url) { $url = 'https://pub-aad4f2f2b08d47fe9c3ea1c04b421152.r2.dev/v1' }
+    $previous = $env:MPKG_VM_MIRROR
+    $mirror = $null
+    try {
+        $env:MPKG_VM_MIRROR = $null
+        if ($arguments.Count -and $arguments[0] -cin 'add','fetch','update','search','metadata','build','run','test','check' -and
+            $url -cmatch '^(https://|http://(127\.0\.0\.1|localhost):)') {
+            $mirror = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName()))).FullName
+            $env:MPKG_VM_MIRROR = $mirror
+            $requestFile = Join-Path $mirror 'request'
+        }
+        while ($true) {
+            $output = & $compiler $image run @arguments
+            $script:clientStatus = $LASTEXITCODE
+            if ($script:clientStatus -ne 1 -or !$mirror -or !(Test-Path -LiteralPath $requestFile)) { $output; return }
+            $key = [IO.File]::ReadAllText($requestFile)
+            Remove-Item -LiteralPath $requestFile
+            if ($key -cnotmatch '\A(index|\.moil-[0-9a-f]{64}-[A-Za-z_][A-Za-z_0-9]{0,95}\.moipkg)\z') { throw 'Invalid object key' }
+            $target = Join-Path $mirror $key
+            if (Test-Path -LiteralPath $target) { throw 'Repeated object request' }
+            & curl.exe -q -fsS --globoff --max-time 30 --max-filesize 2097152 --output $target --url ($url.TrimEnd('/') + '/' + $key)
+            if ($LASTEXITCODE -ne 0) { throw "Download failed for $key" }
+        }
+    } finally {
+        $env:MPKG_VM_MIRROR = $previous
+        if ($mirror) { Remove-Item -LiteralPath $mirror -Recurse -Force }
+    }
+}
 if ($args.Count -eq 2 -and $args[0] -ceq 'new') {
     $name = $args[1]
     & $compiler $image run new --validate $name
@@ -27,8 +59,8 @@ if ($args.Count -gt 0 -and $args[0] -cin 'build','check','run','test') {
     if ($plan) {
         $request = @($args[0], '--plan')
         if ($args.Count -gt 1) { $request += $args[1..($args.Count-1)] }
-        $result = & $compiler $image run @request
-        $status = $LASTEXITCODE
+        $result = Invoke-MpkgClient @request
+        $status = $script:clientStatus
         if ($status -ne 0) { $result; exit $status }
         if ($result.Count -lt 4 -or $result[0] -cne 'formatVersion: 1' -or $result[1] -cne 'commands:') {
             throw 'Invalid mpkg YAML plan'
@@ -60,5 +92,5 @@ if ($args.Count -gt 0 -and $args[0] -cin 'build','check','run','test') {
         exit 0
     }
 }
-& $compiler $image run @args
-exit $LASTEXITCODE
+Invoke-MpkgClient @args
+exit $script:clientStatus
