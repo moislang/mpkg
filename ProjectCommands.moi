@@ -3,7 +3,7 @@ package mpkg
 import moilang.library.runtime.Runtime
 import moilang.library.io.Console
 import moilang.library.runtime.process.CheckedProcess
-import moilang.library.serialization.json.JsonWriter
+import mpkg.Yaml
 import moilang.library.text.Strings
 import mpkg.PackageCatalog
 import mpkg.PackageClient
@@ -31,6 +31,10 @@ class ProjectCommands {
 
     private method create(args: string[]): int {
         let fresh = args[0] == "new"
+        if fresh && args.len() == 3 && args[1] == "--validate" {
+            if Project.relative(args[2]) && PackageCatalog().validName(bytesToRoot(args[2])) { return 0 }
+            return this.error("invalid project name")
+        }
         if args.len() > 2 || (fresh && args.len() != 2) { return this.usage() }
         var name = "app"
         if args.len() == 2 { name = args[1] }
@@ -43,11 +47,11 @@ class ProjectCommands {
             if status.valueOr(1) != 0 { return this.error("cannot create directory, use mpkg init in an empty directory") }
             folder = name + "/"
         }
-        let path = folder + "moislang.properties"
+        let path = folder + "mpkg.yaml"
         let main = folder + "Main.moi"
-        if Runtime.fileExists(path) || Runtime.fileExists(main) { return this.error("project files already exist") }
-        let properties = "project.name = " + name + "\nproject.version = 0.1.0\nroot.package = " + root + "\nsource.dir = .\n"
-        if !Runtime.writeText(path,properties) { return this.error("cannot write " + path) }
+        if Runtime.fileExists(folder + "moislang.properties") || Runtime.fileExists(path) || Runtime.fileExists(main) { return this.error("project files already exist") }
+        let yaml = "formatVersion: 1\nname: " + Yaml.quote(name) + "\nversion: \"0.1.0\"\nrootPackage: " + Yaml.quote(root) + "\nsourceDir: \".\"\n"
+        if !Runtime.writeText(path,yaml) || !Project(folder).load() { return this.error("cannot prepare " + path) }
         if !Runtime.writeText(main,"package " + root + "\n\nfunc main(): int { return 0 }\n") { return this.error("cannot write " + main) }
         return 0
     }
@@ -139,33 +143,25 @@ class ProjectCommands {
     }
 
     private method describe(command: string): int {
-        let writer = JsonWriter()
-        writer.initialize()
-        writer.beginObject()
-        writer.putKey("formatVersion")
-        writer.writeInteger(1)
-        if this.plan { writer.putKey("commands") }
-        else { writer.putKey("members") }
-        writer.beginArray()
+        var output = "formatVersion: 1"
+        if this.plan { output = output + "\ncommands:" }
+        else { output = output + "\nmembers:" }
         var i = 0
         while i < this.members.len() {
             let member = this.members[i]
             if this.plan {
                 let args = this.invocation(command,member)
-                writer.beginArray()
-                var j = 0
+                output = output + "\n  - - " + Yaml.quote(args[0])
+                var j = 1
                 while j < args.len() {
-                    writer.putText(args[j])
+                    output = output + "\n    - " + Yaml.quote(args[j])
                     j = j + 1
                 }
-                writer.endArray()
-            } else { member.metadata(writer) }
+            } else { output = output + "\n" + member.metadata() }
             i = i + 1
         }
-        writer.endArray()
-        writer.endObject()
-        if !writer.isValid() { return this.error("cannot encode project information") }
-        Console.printline(bytesText(writer.takeBytes()))
+        if textBytes(output).len() > 1048576 { return this.error("project information too large") }
+        Console.printline(output)
         return 0
     }
 

@@ -8,10 +8,8 @@ if (!(Test-Path -LiteralPath $image -PathType Leaf)) {
 }
 if ($args.Count -eq 2 -and $args[0] -ceq 'new') {
     $name = $args[1]
-    if ($name -cnotmatch '^[a-zA-Z_][a-zA-Z0-9_-]*(\.[a-zA-Z_][a-zA-Z0-9_-]*)*$' -or
-        $name.Length -gt 128 -or $name -cmatch '^(mois\.compiler|moilang\.library)(\.|$)') {
-        throw 'Invalid project name'
-    }
+    & $compiler $image run new --validate $name
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $directory = New-Item -ItemType Directory -Path $name
     Push-Location -LiteralPath $directory.FullName
     try {
@@ -32,10 +30,24 @@ if ($args.Count -gt 0 -and $args[0] -cin 'build','check','run','test') {
         $result = & $compiler $image run @request
         $status = $LASTEXITCODE
         if ($status -ne 0) { $result; exit $status }
-        $document = ($result -join "`n") | ConvertFrom-Json
-        if ($document.formatVersion -ne 1 -or !$document.commands.Count) { throw 'Invalid mpkg build plan' }
-        foreach ($command in $document.commands) {
-            if ($command[0] -cne $args[0]) { throw 'Unexpected Moil command' }
+        if ($result.Count -lt 4 -or $result[0] -cne 'formatVersion: 1' -or $result[1] -cne 'commands:') {
+            throw 'Invalid mpkg YAML plan'
+        }
+        $commands = @()
+        $command = @()
+        foreach ($line in $result[2..($result.Count-1)]) {
+            if ($line -ceq ('  - - "' + $args[0] + '"')) {
+                if ($command.Count) { $commands += ,$command }
+                $command = @($args[0])
+            } elseif ($command.Count -and $line -cmatch '^    - "([^"]*)"$') {
+                $command += [regex]::Replace($Matches[1], '\\x([0-9a-f]{2})', {
+                    param($escape)
+                    [char][Convert]::ToInt32($escape.Groups[1].Value,16)
+                })
+            } else { throw 'Unexpected command in mpkg YAML plan' }
+        }
+        $commands += ,$command
+        foreach ($command in $commands) {
             $driver = $compiler
             if ($command[0] -ceq 'test') {
                 $executable = (Get-Command $compiler -CommandType Application -ErrorAction Stop).Source

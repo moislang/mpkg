@@ -1,0 +1,48 @@
+package mpkg
+
+// YAML 1.2 double-quoted scalars. Escape control characters, quotes and
+// backslashes with exactly two hex digits so VM hosts need no shell parser.
+class Yaml {
+    public static method quote(value: string): string {
+        let digits = textBytes("0123456789abcdef")
+        let bytes = textBytes(value)
+        var out: int[] = [34]
+        var i = 0
+        while i < bytes.len() {
+            let b = bytes[i]
+            if b < 32 || b == 34 || b == 92 || b == 127 {
+                out.push(92)
+                out.push(120)
+                out.push(digits[b / 16])
+                out.push(digits[b % 16])
+            } else { out.push(b) }
+            i = i + 1
+        }
+        out.push(34)
+        return bytesText(out)
+    }
+
+    // Project files use a flat mapping with portable names and paths.
+    // Refuse YAML features that the compiler properties adapter cannot express.
+    public static method scalar(input: string): string {
+        let data = textBytes(input)
+        if data.len() == 0 { return "" }
+        var i = 0
+        var end = data.len()
+        if data[0] == 34 || data[0] == 39 {
+            if end < 2 || data[end - 1] != data[0] { return "" }
+            i = 1
+            end = end - 1
+        }
+        var value: int[] = []
+        while i < end {
+            let b = data[i]
+            let alpha = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+            let digit = b >= 48 && b <= 57
+            if !alpha && !digit && b != 46 && b != 45 && b != 95 && b != 47 && b != 44 && b != 43 { return "" }
+            value.push(b)
+            i = i + 1
+        }
+        return bytesText(value)
+    }
+}

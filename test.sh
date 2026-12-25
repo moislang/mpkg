@@ -22,9 +22,9 @@ export MOIL_REGISTRY=registry
 contract client
 unset MOIL_REGISTRY
 mpkg fetch --offline --locked
-mpkg metadata --format-version 1 --locked --offline >metadata.json
-grep -Fq '"id":"demo.base"' metadata.json
-grep -Fq '"name":"Extra"' metadata.json
+mpkg metadata --format-version 1 --locked --offline >metadata.yaml
+grep -Fq 'id: "demo.base"' metadata.yaml
+grep -Fq 'name: "Extra"' metadata.yaml
 "$cli" check Main.moi
 "$cli" build Main.moi -o first.mlbc
 "$cli" build Main.moi -o second.mlbc
@@ -33,11 +33,24 @@ status=0
 "$cli" run Main.moi || status=$?
 test "$status" = 42
 cd "$work/projects"
-contract project >projects.out
-grep -Fq '["build","Main.moi","--opt","speed"]' projects.out
-grep -Fq '["run","member/src/Main.moi","two words"]' projects.out
-mpkg check --locked --offline --plan >plan.json
-grep -Fq '["check","Main.moi"],["check","member/src/Main.moi"]' plan.json
+contract project >projects.raw
+tr -d '\r' <projects.raw >projects.out
+grep -Fxq '  - - "build"' projects.out
+grep -Fxq '    - "--opt"' projects.out
+grep -Fxq '    - "speed"' projects.out
+grep -Fxq '    - "member/src/Main.moi"' projects.out
+grep -Fxq '    - "two words"' projects.out
+grep -Fq 'manifest: "mpkg.yaml"' projects.out
+mpkg check --locked --offline --plan >plan.yaml
+cat >expected.yaml <<'YAML'
+formatVersion: 1
+commands:
+  - - "check"
+    - "Main.moi"
+  - - "check"
+    - "member/src/Main.moi"
+YAML
+tr -d '\r' <plan.yaml | cmp expected.yaml -
 if [ "$mode" = native ]; then
     mpkg check --locked --offline
     mpkg build --release

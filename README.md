@@ -46,17 +46,37 @@ On VMs without a process provider use `init` in an existing directory and
 
 ## Projects and workspaces
 
-`init [name]` creates `moislang.properties` and `Main.moi` in the current
+`init [name]` creates `mpkg.yaml`, a compiler properties file and `Main.moi` in the current
 directory. `new <name>` first creates a directory. Both refuse to overwrite
 an existing project. Hyphens in the name become underscores in the root
 package.
+
+The project manifest uses a flat YAML 1.2 mapping.
+
+```yaml
+formatVersion: 1
+name: "demo-app"
+version: "0.1.0"
+rootPackage: "demo_app"
+sourceDir: "."
+```
+
+The version 1 reader accepts these keys plus `libraryPaths`. It requires
+`formatVersion` and `rootPackage`. Values use portable ASCII names and paths,
+with optional single or double quotes. Full-line comments are supported.
+Nested maps, aliases, escapes, duplicate keys and unknown keys are rejected.
+Dependencies and locks retain their existing `mod.deps` and `mod.lock` formats.
+Project commands refresh the generated `moislang.properties` for Moil.
+Edit the YAML and run `mpkg check` before using Moil directly. Projects with
+only a hand-written properties file still work. The adapter refuses to
+replace a file that lacks its generation marker.
 
 `check`, `build` and `run` select `Main.moi` in the configured `source.dir`.
 `test` selects that directory. Pass compiler or application arguments after
 `--`, for example `mpkg test -- --report json`, `mpkg run -- "two words"`
 or `mpkg build -- --wasm -o app.wasm`. `build --release` selects
 `--opt speed`. The compiler owns the target checks and exit codes.
-`--plan` prepares dependencies and prints ordered argument vectors as JSON
+`--plan` prepares dependencies and prints ordered argument vectors as YAML
 without launching the compiler. The native launcher sets `MOIL` from PATH
 unless an executable was specified.
 
@@ -68,7 +88,7 @@ visit members in file order. Select one with `--package <root.package>`
 for `run` or when forwarding extra arguments. Each invocation compiles a
 source closure. There is no shared binary artifact cache.
 
-`metadata --format-version 1` returns a JSON object with `formatVersion`
+`metadata --format-version 1` returns a YAML mapping with `formatVersion`
 and `members`. Each member lists its identity, version, manifest, local
 library paths, main target if present, direct requirements and locked
 packages. Each locked package lists export names, SHA-256 values and

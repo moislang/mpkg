@@ -3,6 +3,7 @@ package mpkg
 import moilang.library.io.Console
 import moilang.library.runtime.Runtime
 import mpkg.PackageCatalog
+import mpkg.Project
 import mpkg.PackageLock
 import mpkg.PackageRegistry
 import mpkg.RegistryTransport
@@ -155,6 +156,7 @@ class PackageClient {
             return this.registry().change(args, fields)
         }
         if command == "fetch" || (command == "add" && args.len() == 3) || (command == "update" && args.len() == 1) {
+            if Runtime.fileExists("mpkg.yaml") && !Project("").load() { return this.error("invalid mpkg.yaml") }
             if !Runtime.fileExists("moislang.properties") { return this.error("missing moislang.properties") }
             if command == "fetch" { return this.fetchCommand(args) }
             if command == "add" { return this.add(args[1], args[2]) }

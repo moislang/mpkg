@@ -27,5 +27,10 @@ func main(): int {
     if !Runtime.writeText("mpkg.workspace",".\nmember\n") { return 18 }
     if ProjectCommands().run(["check","--plan","--package","unavailable"]) != 1 { return 19 }
     if ProjectCommands().run(["run","--offline","--plan","--package","demo_app"]) != 0 { return 20 }
+    if !Runtime.fileExists("mpkg.yaml") { return 21 }
+    if !Runtime.writeText("mpkg.yaml","formatVersion: 1\nrootPackage: a\nrootPackage: b\n") || Project("").load() { return 22 }
+    if !Runtime.writeText("mpkg.yaml","formatVersion: 1\nrootPackage: ok\nsourceDir: ../out\n") || Project("").load() { return 23 }
+    if !Runtime.writeText("mpkg.yaml","formatVersion: 2\nrootPackage: ok\n") || Project("").load() { return 24 }
+    if !Runtime.writeText("mpkg.yaml","formatVersion: 1\nrootPackage: demo_app\n") || !Project("").load() { return 25 }
     return 0
 }
