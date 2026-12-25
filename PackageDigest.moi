@@ -1,0 +1,97 @@
+package mpkg
+
+// SHA-256 over raw source bytes. Mask additions to unsigned 32-bit words.
+class PackageDigest {
+    private method mask(): int { return (1 << 32) - 1 }
+
+    private method rotate(word: int, count: int): int {
+        return (word >> count) | ((word << (32 - count)) & mask())
+    }
+
+    public method digest(source: int[]): string {
+        let constants = [
+            1116352408,1899447441,(901839823 + (1 << 31)),(1773525925 + (1 << 31)),961987163,1508970993,(306152100 + (1 << 31)),(723279573 + (1 << 31)),
+            (1476897432 + (1 << 31)),310598401,607225278,1426881987,1925078388,(14594558 + (1 << 31)),(467404455 + (1 << 31)),(1100738932 + (1 << 31)),
+            (1687906753 + (1 << 31)),(1874741126 + (1 << 31)),264347078,604807628,770255983,1249150122,1555081692,1996064986,
+            (406737234 + (1 << 31)),(674350701 + (1 << 31)),(805513160 + (1 << 31)),(1062830023 + (1 << 31)),(1189088243 + (1 << 31)),(1437045063 + (1 << 31)),113926993,338241895,
+            666307205,773529912,1294757372,1396182291,1695183700,1986661051,(29542702 + (1 << 31)),(309472389 + (1 << 31)),
+            (583002273 + (1 << 31)),(672818763 + (1 << 31)),(1112247152 + (1 << 31)),(1198281123 + (1 << 31)),(1368582169 + (1 << 31)),(1452869156 + (1 << 31)),(1947088261 + (1 << 31)),275423344,
+            430227734,506948616,659060556,883997877,958139571,1322822218,1537002063,1747873779,
+            1955562222,2024104815,(80246804 + (1 << 31)),(214368776 + (1 << 31)),(280952826 + (1 << 31)),(609250539 + (1 << 31)),(1056547831 + (1 << 31)),(1181841650 + (1 << 31))]
+        var state = [1779033703,(996650629 + (1 << 31)),1013904242,(625997114 + (1 << 31)),1359893119,(453339276 + (1 << 31)),528734635,1541459225]
+        var data: int[] = []
+        var index = 0
+        while index < source.len() { data.push(source[index]); index = index + 1 }
+        data.push(128)
+        while data.len() % 64 != 56 { data.push(0) }
+        var shift = 56
+        while shift >= 0 {
+            data.push(((source.len() * 8) >> shift) & 255)
+            shift = shift - 8
+        }
+        var offset = 0
+        while offset < data.len() {
+            var words: int[] = []
+            var round = 0
+            while round < 16 {
+                let pos = offset + round * 4
+                words.push((data[pos] << 24) | (data[pos + 1] << 16) | (data[pos + 2] << 8) | data[pos + 3])
+                round = round + 1
+            }
+            while round < 64 {
+                let x = words[round - 15]
+                let y = words[round - 2]
+                let low = rotate(x, 7) ^ rotate(x, 18) ^ (x >> 3)
+                let high = rotate(y, 17) ^ rotate(y, 19) ^ (y >> 10)
+                words.push((words[round - 16] + low + words[round - 7] + high) & mask())
+                round = round + 1
+            }
+            var a = state[0]
+            var b = state[1]
+            var c = state[2]
+            var d = state[3]
+            var e = state[4]
+            var f = state[5]
+            var g = state[6]
+            var h = state[7]
+            round = 0
+            while round < 64 {
+                let upper = rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)
+                let choose = g ^ (e & (f ^ g))
+                let first = h + upper + choose + constants[round] + words[round]
+                let lower = rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)
+                let majority = (a & b) ^ (a & c) ^ (b & c)
+                h = g
+                g = f
+                f = e
+                e = (d + first) & mask()
+                d = c
+                c = b
+                b = a
+                a = (first + lower + majority) & mask()
+                round = round + 1
+            }
+            let block = [a,b,c,d,e,f,g,h]
+            var next: int[] = []
+            index = 0
+            while index < 8 {
+                next.push((state[index] + block[index]) & mask())
+                index = index + 1
+            }
+            state = next
+            offset = offset + 64
+        }
+        var result: int[] = []
+        index = 0
+        while index < 8 {
+            shift = 28
+            while shift >= 0 {
+                let digit = (state[index] >> shift) & 15
+                if digit < 10 { result.push(48 + digit) } else { result.push(87 + digit) }
+                shift = shift - 4
+            }
+            index = index + 1
+        }
+        return bytesText(result)
+    }
+}

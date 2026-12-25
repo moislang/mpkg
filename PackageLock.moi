@@ -1,0 +1,55 @@
+package mpkg
+import mpkg.PackageCatalog
+import mpkg.PackageDigest
+import moilang.library.runtime.Runtime
+
+// Shared read-only contract for consumers of a project-local lock.
+class PackageLock {
+    public method blob(symbol: string, digest: string): string {
+        return ".moil-" + digest + "-" + symbol + ".moipkg"
+    }
+
+    public method verified(path: string, expected: string): bool {
+        let hash = PackageDigest()
+        let catalog = PackageCatalog()
+        return Runtime.fileExists(path) && catalog.sameString(hash.digest(Runtime.readBytes(path)),expected)
+    }
+
+    // The wire order is first discovery: direct roots, then each row's
+    // dependencies in declaration order. An edge may reuse an earlier root
+    // or discover the next one. No alternate versions are considered.
+    public method matches(rows: string[], direct: string, pinned: string): bool {
+        let catalog = PackageCatalog()
+        if rows.len() > 64 { return false }
+        if catalog.requirements(catalog.split(direct,32),0) == false { return false }
+        var encoded = ""
+        var row = 0
+        while row < rows.len() {
+            if catalog.validRow(rows[row]) == false { return false }
+            encoded = encoded + rows[row] + "\n"
+            row = row + 1
+        }
+        if catalog.sameString(encoded,pinned) == false { return false }
+        var discovered = 0
+        var group = -1
+        while group < rows.len() {
+            if group >= discovered { return false }
+            var edges = catalog.split(direct,32)
+            var position = 0
+            if group >= 0 {
+                edges = catalog.split(rows[group],32)
+                position = 4
+            }
+            while position < edges.len() {
+                let target = catalog.find(rows,edges[position],"")
+                if target < 0 || target > discovered { return false }
+                let fields = catalog.split(rows[target],32)
+                if catalog.matches(catalog.version(fields[1],false),edges[position + 1]) == false { return false }
+                if target == discovered { discovered = discovered + 1 }
+                position = position + 2
+            }
+            group = group + 1
+        }
+        return discovered == rows.len() && catalog.cyclic(rows) == false
+    }
+}

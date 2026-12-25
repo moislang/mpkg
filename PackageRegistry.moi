@@ -1,0 +1,210 @@
+package mpkg
+
+import moilang.library.io.Console
+import moilang.library.runtime.Runtime
+import moilang.library.text.Strings
+import mpkg.PackageCatalog
+import mpkg.PackageDigest
+import mpkg.PackageLock
+import mpkg.RegistryTransport
+
+/// A withdrawn version keeps its index row and immutable source blobs.
+/// Only active rows are candidates for a new resolution.
+class PackageRegistry {
+    private var location: string
+    private var transport: RegistryTransport
+    private var catalog: PackageCatalog
+    private var rows: string[] = []
+    private var available: string[] = []
+    private var withdrawnRows: bool[] = []
+
+    public constructor(directory: string, channel: RegistryTransport) {
+        location = directory
+        transport = channel
+        catalog = PackageCatalog()
+    }
+
+    private method error(message: string): int {
+        Console.printline("mpkg: " + message)
+        return 1
+    }
+
+    private method path(name: string): string {
+        if Strings.endsWith(location, "/") { return location + name }
+        return location + "/" + name
+    }
+
+    private method symbol(path: string): string {
+        if !Strings.endsWith(path, ".moi") { return "" }
+        let data = textBytes(path)
+        var start = data.len() - 4
+        while start > 0 && data[start - 1] != 47 && data[start - 1] != 92 { start = start - 1 }
+        var name: int[] = []
+        while start < data.len() - 4 {
+            name.push(data[start])
+            start = start + 1
+        }
+        return bytesText(name)
+    }
+
+    private method packageMatches(source: string, name: string): bool {
+        let lines = this.catalog.split(source, 10)
+        var i = 0
+        while i < lines.len() {
+            let line = Strings.trimAscii(lines[i])
+            if line != "" && !Strings.startsWith(line, "//") {
+                let fields = this.catalog.split(line, 32)
+                return fields.len() >= 2 && fields[0] == "package" &&
+                       (fields[1] == name || fields[1] == name + ";")
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    public method load(): bool {
+        if location == "" { return false }
+        let index = this.path("index")
+        if !this.transport.exists(index) { return !this.transport.failed() }
+        let content = this.transport.read(index)
+        if this.transport.failed() { return false }
+        let entries = this.catalog.split(content, 10)
+        var i = 0
+        while i < entries.len() {
+            let entry = entries[i]
+            let withdrawn = Strings.startsWith(entry, "! ")
+            var row = entry
+            if withdrawn {
+                let data = textBytes(entry)
+                var rest: int[] = []
+                var j = 2
+                while j < data.len() { rest.push(data[j]); j = j + 1 }
+                row = bytesText(rest)
+            }
+            if !this.catalog.validRow(row) { return false }
+            let fields = this.catalog.split(row, 32)
+            if this.catalog.find(rows, fields[0], fields[1]) >= 0 { return false }
+            this.rows.push(row)
+            this.withdrawnRows.push(withdrawn)
+            if !withdrawn { this.available.push(row) }
+            i = i + 1
+        }
+        return true
+    }
+
+    public method resolve(direct: string): string {
+        return this.catalog.resolve(available, direct)
+    }
+
+    public method search(query: string): int {
+        if !this.load() { return this.error("invalid registry index or missing MOIL_REGISTRY") }
+        var i = 0
+        while i < this.available.len() {
+            let fields = this.catalog.split(available[i], 32)
+            if Strings.contains(fields[0], query) { Console.printline(fields[0] + " " + fields[1]) }
+            i = i + 1
+        }
+        return 0
+    }
+
+    private method save(extra: string, removeAt: int): int {
+        var output = ""
+        var i = 0
+        while i < this.rows.len() {
+            if i == removeAt || withdrawnRows[i] {
+                output = output + "! "
+            }
+            output = output + rows[i] + "\n"
+            i = i + 1
+        }
+        if !this.transport.write(this.path("index"), output + extra) { return this.error("failed to commit registry index") }
+        return 0
+    }
+
+    private method publish(args: string[], requirements: string[]): int {
+        let name = args[1]
+        let release = args[2]
+        var symbols = ""
+        var hashes = ""
+        var files: string[] = []
+        var sources: string[] = []
+        let store = PackageLock()
+        var i = 3
+        while i < args.len() {
+            let sourcePath = args[i]
+            let symbol = this.symbol(sourcePath)
+            if symbol == "" || !Runtime.fileExists(sourcePath) { return this.error("expected an existing .moi file") }
+            let data = Runtime.readBytes(sourcePath)
+            let source = bytesText(data)
+            if !this.packageMatches(source, name) { return this.error("package mismatch in " + sourcePath) }
+            let hash = PackageDigest().digest(data)
+            if !this.catalog.validFile(symbol, hash) { return this.error("invalid export file name") }
+            if i > 3 { symbols = symbols + ","; hashes = hashes + "," }
+            symbols = symbols + symbol
+            hashes = hashes + hash
+            files.push(this.path(store.blob(symbol, hash)))
+            sources.push(source)
+            i = i + 1
+        }
+        var row = name + " " + release + " " + symbols + " " + hashes
+        i = 0
+        while i < requirements.len() {
+            row = row + " " + requirements[i]
+            i = i + 1
+        }
+        if !this.catalog.validRow(row) { return this.error("invalid exports or dependencies") }
+        var candidates = available
+        candidates.push(row)
+        if this.catalog.resolve(candidates, name + " " + release) == "" {
+            return this.error("unresolvable or cyclic package dependencies")
+        }
+        i = 0
+        while i < files.len() {
+            if this.transport.exists(files[i]) {
+                let existing = this.transport.read(files[i])
+                if this.transport.failed() || !this.catalog.sameString(existing, sources[i]) {
+                    return this.error("existing source hash mismatch")
+                }
+            } else if this.transport.failed() || !this.transport.write(files[i], sources[i]) {
+                return this.error("failed to publish source")
+            }
+            i = i + 1
+        }
+        return this.save(row + "\n", -1)
+    }
+
+    private method mutate(args: string[], requirements: string[]): int {
+        if !this.load() { return this.error("invalid registry index") }
+        let at = this.catalog.find(rows, args[1], args[2])
+        if args[0] == "withdraw" {
+            if at < 0 || this.catalog.find(available, args[1], args[2]) < 0 {
+                return this.error("no active release found")
+            }
+            return this.save("", at)
+        }
+        if at >= 0 { return this.error("version already published") }
+        return this.publish(args, requirements)
+    }
+
+    public method change(args: string[], requirements: string[]): int {
+        if location == "" { return this.error("set MOIL_REGISTRY to an existing registry directory") }
+        if !this.catalog.validName(args[1]) || this.catalog.version(args[2], false) < 0 {
+            return this.error("invalid package name or version")
+        }
+        let index = this.path("index")
+        if !this.transport.begin(index) { return this.error("cannot lock registry index") }
+        let status = this.mutate(args, requirements)
+        this.transport.end(index)
+        return status
+    }
+
+    /// Recheck incoming bytes before they can replace the local cached copy.
+    public method fetchFile(file: string, expected: string, destination: string): bool {
+        if location == "" { return false }
+        let path = this.path(file)
+        if !this.transport.exists(path) { return false }
+        let source = this.transport.read(path)
+        if this.transport.failed() || source == "" || !this.catalog.sameString(PackageDigest().digest(textBytes(source)), expected) { return false }
+        return this.transport.write(destination, source) && PackageLock().verified(destination, expected)
+    }
+}

@@ -98,7 +98,7 @@ class PackageCatalog {
         return number
     }
 
-    private method matches(actual: int, requested: string): bool {
+    public method matches(actual: int, requested: string): bool {
         let minimum = version(requested, true)
         if actual == minimum { return true }
         let data = textBytes(requested)
@@ -170,6 +170,7 @@ class PackageCatalog {
         return -1
     }
 
+    // BEGIN version selection
     public method resolve(rows: string[], direct: string): string {
         if invalid(requirements(split(direct,32),0)) { return "" }
         var index = 0
@@ -235,8 +236,10 @@ class PackageCatalog {
         return ""
     }
 
+    // END version selection
+
     // Repeatedly remove leaves. A nonempty remainder is a cycle.
-    private method cyclic(rows: string[]): bool {
+    public method cyclic(rows: string[]): bool {
         var remaining = rows
         while remaining.len() > 0 {
             var next: string[] = []

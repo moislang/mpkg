@@ -1,0 +1,164 @@
+package mpkg
+
+import moilang.library.runtime.Runtime
+import moilang.library.text.Strings
+import moilang.library.serialization.json.JsonWriter
+import mpkg.PackageCatalog
+
+/// Paths in workspace metadata are relative to the workspace root.
+class Project {
+    public var folder: string
+    public var name: string = ""
+    public var version: string = ""
+    public var root: string = ""
+    public var source: string = "."
+    public var libraries: string = ""
+    private var seen: string[] = []
+
+    public constructor(prefix: string) { folder = prefix }
+
+    public method read(file: string): string {
+        let path = this.folder + file
+        if !Runtime.fileExists(path) { return "" }
+        return bytesText(Runtime.readBytes(path))
+    }
+
+    private method property(line: string): bool {
+        if line == "" || Strings.startsWith(line, "#") || Strings.startsWith(line, "!") { return true }
+        let data = textBytes(line)
+        var keyBytes: int[] = []
+        var valueBytes: int[] = []
+        var i = 0
+        while i < data.len() && data[i] != 61 && data[i] != 58 {
+            keyBytes.push(data[i])
+            i = i + 1
+        }
+        if i == data.len() { return false }
+        i = i + 1
+        while i < data.len() {
+            valueBytes.push(data[i])
+            i = i + 1
+        }
+        let key = Strings.trimAscii(bytesText(keyBytes))
+        let value = Strings.trimAscii(bytesText(valueBytes))
+        i = 0
+        while i < this.seen.len() {
+            if this.seen[i] == key { return false }
+            i = i + 1
+        }
+        this.seen.push(key)
+        if key == "project.name" { this.name = value }
+        else if key == "project.version" { this.version = value }
+        else if key == "root.package" { this.root = value }
+        else if key == "source.dir" {
+            if value != "" { this.source = value }
+        }
+        else if key == "library.paths" { this.libraries = value }
+        else { return false }
+        return true
+    }
+
+    public static method relative(path: string): bool {
+        if path == "." { return true }
+        if path == "" || Strings.startsWith(path,"/") || Strings.startsWith(path,"-") ||
+            Strings.endsWith(path,"/") || Strings.contains(path,"//") ||
+            Strings.contains(path,"\\") || Strings.contains(path,":") { return false }
+        let segments = PackageCatalog().split(path,47)
+        var i = 0
+        while i < segments.len() {
+            if segments[i] == ".." || segments[i] == "." { return false }
+            i = i + 1
+        }
+        return true
+    }
+
+    public method load(): bool {
+        if !Runtime.fileExists(this.folder + "moislang.properties") { return false }
+        let catalog = PackageCatalog()
+        let lines = catalog.split(this.read("moislang.properties"),10)
+        var i = 0
+        while i < lines.len() {
+            if !this.property(Strings.trimAscii(lines[i])) { return false }
+            i = i + 1
+        }
+        if this.name == "" { this.name = this.root }
+        return catalog.validName(this.root) && Project.relative(this.source)
+    }
+
+    public method entry(): string {
+        if this.source == "." { return this.folder + "Main.moi" }
+        return this.folder + this.source + "/Main.moi"
+    }
+
+    private method dependencies(writer: JsonWriter, fields: string[], start: int): void {
+        writer.putKey("dependencies")
+        writer.beginArray()
+        var i = start
+        while i < fields.len() {
+            writer.beginObject()
+            writer.putKey("id")
+            writer.putText(fields[i])
+            writer.putKey("requirement")
+            writer.putText(fields[i + 1])
+            writer.endObject()
+            i = i + 2
+        }
+        writer.endArray()
+    }
+
+    public method metadata(writer: JsonWriter): void {
+        let catalog = PackageCatalog()
+        writer.beginObject()
+        writer.putKey("id")
+        writer.putText(this.root)
+        writer.putKey("name")
+        writer.putText(this.name)
+        writer.putKey("version")
+        writer.putText(this.version)
+        writer.putKey("manifest")
+        writer.putText(this.folder + "moislang.properties")
+        writer.putKey("libraryPaths")
+        writer.putText(this.libraries)
+        writer.putKey("targets")
+        writer.beginArray()
+        if Runtime.fileExists(this.entry()) { writer.putText(this.entry()) }
+        writer.endArray()
+        this.dependencies(writer,catalog.split(this.read("mod.deps"),32),0)
+        writer.putKey("packages")
+        writer.beginArray()
+        if Runtime.fileExists(this.folder + "mod.deps") {
+            let rows = catalog.split(this.read("mod.lock"),10)
+            var i = 0
+            while i < rows.len() {
+                let fields = catalog.split(rows[i],32)
+                writer.beginObject()
+                writer.putKey("id")
+                writer.putText(fields[0])
+                writer.putKey("version")
+                writer.putText(fields[1])
+                writer.putKey("origin")
+                writer.putText("registry")
+                writer.putKey("exports")
+                writer.beginArray()
+                let names = catalog.split(fields[2],44)
+                let hashes = catalog.split(fields[3],44)
+                var j = 0
+                while j < names.len() {
+                    writer.beginObject()
+                    writer.putKey("name")
+                    writer.putText(names[j])
+                    writer.putKey("sha256")
+                    writer.putText(hashes[j])
+                    writer.endObject()
+                    j = j + 1
+                }
+                writer.endArray()
+                this.dependencies(writer,fields,4)
+                writer.endObject()
+                i = i + 1
+            }
+        }
+        writer.endArray()
+        writer.endObject()
+    }
+}

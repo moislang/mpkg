@@ -1,0 +1,31 @@
+package mpkg
+
+import moilang.library.runtime.Runtime
+import mpkg.ProjectCommands
+import mpkg.Project
+
+// Fresh test directory. The test harness supplies an empty member directory.
+func main(): int {
+    if Runtime.fileExists("moislang.properties") || Runtime.fileExists("mpkg.workspace") { return 1 }
+    if ProjectCommands().run(["init","../outside"]) != 1 { return 2 }
+    if ProjectCommands().run(["init","demo-app"]) != 0 { return 3 }
+    if ProjectCommands().run(["init","overwrite"]) != 1 { return 4 }
+    let app = Project("")
+    if !app.load() || app.name != "demo-app" || app.root != "demo_app" || app.entry() != "Main.moi" { return 5 }
+    if ProjectCommands().run(["metadata","--format-version","2"]) != 2 { return 6 }
+    if ProjectCommands().run(["build","--plan","--release","--locked","--offline"]) != 0 { return 7 }
+    if !Runtime.writeText("member/moislang.properties","root.package: other\nsource.dir = src\n") { return 8 }
+    if !Runtime.writeText("member/src/Main.moi","package other\nfunc main(): int { return 42 }\n") { return 9 }
+    if !Runtime.writeText("mpkg.workspace",".\nmember\n") { return 10 }
+    if ProjectCommands().run(["run","--plan"]) != 1 { return 11 }
+    if ProjectCommands().run(["run","--plan","--package","other","--","two words"]) != 0 { return 12 }
+    if ProjectCommands().run(["metadata","--format-version","1","--locked","--offline"]) != 0 { return 13 }
+    if !Runtime.writeText("mpkg.workspace","member\nmember\n") { return 14 }
+    if ProjectCommands().run(["check","--plan"]) != 1 { return 15 }
+    if !Runtime.writeText("mpkg.workspace","../outside\n") { return 16 }
+    if ProjectCommands().run(["check","--plan"]) != 1 { return 17 }
+    if !Runtime.writeText("mpkg.workspace",".\nmember\n") { return 18 }
+    if ProjectCommands().run(["check","--plan","--package","unavailable"]) != 1 { return 19 }
+    if ProjectCommands().run(["run","--offline","--plan","--package","demo_app"]) != 0 { return 20 }
+    return 0
+}

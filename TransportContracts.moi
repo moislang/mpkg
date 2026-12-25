@@ -1,0 +1,59 @@
+package mpkg
+
+import mpkg.RegistryHttp
+
+/// Exercise the protocol with a recording transport. No credentials or
+/// external service are required.
+class Exchange {
+    public var reply: string = ""
+    public var body: string = ""
+    public var options: string[] = []
+    public var calls: int = 0
+
+    public constructor() {}
+    public method send(args: string[], value: string): string {
+        this.calls = this.calls + 1
+        this.options = args
+        this.body = value
+        return this.reply
+    }
+
+    public method has(value: string): bool {
+        var i = 0
+        while i < this.options.len() {
+            if this.options[i] == value { return true }
+            i = i + 1
+        }
+        return false
+    }
+}
+
+func main(): int {
+    let wire = Exchange()
+    let index = "https://invalid.example/index"
+    let blob = "https://invalid.example/blob"
+    let http = RegistryHttp((args: string[], body: string) -> wire.send(args, body))
+    if !http.begin(index) { return 1 }
+    wire.reply = "old\n\n\"rev1\"\n200"
+    if !http.exists(index) || http.read(index) != "old\n" || wire.calls != 1 { return 2 }
+    wire.reply = "201"
+    if !http.write(blob, "source") || !wire.has("If-None-Match: *") { return 3 }
+    if wire.body != "source" || wire.has("source") || wire.has("fixture") { return 4 }
+    if !wire.has("--expand-header") || !wire.has("@-") { return 5 }
+    wire.reply = "412"
+    if http.write(index, "replacement") || !http.failed() || !wire.has("If-Match: \"rev1\"") { return 6 }
+    let missing = RegistryHttp((args: string[], body: string) -> wire.send(args, body))
+    wire.reply = "404"
+    if !missing.begin(index) || missing.exists(index) || missing.failed() { return 7 }
+    wire.reply = "200"
+    if !missing.write(index, "first") || !wire.has("If-None-Match: *") { return 8 }
+    missing.end()
+    let denied = RegistryHttp((args: string[], body: string) -> wire.send(args, body))
+    wire.reply = "403"
+    if !denied.begin(index) || denied.exists(index) || !denied.failed() { return 9 }
+    if denied.write(index, "bad") { return 10 }
+    let malformed = RegistryHttp((args: string[], body: string) -> wire.send(args, body))
+    wire.reply = "index\n\n200"
+    if !malformed.begin(index) || malformed.exists(index) || !malformed.failed() { return 11 }
+    return 0
+}

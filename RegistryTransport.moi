@@ -1,0 +1,78 @@
+package mpkg
+
+import moilang.library.runtime.Runtime
+import moilang.library.runtime.process.CheckedProcess
+import moilang.library.runtime.files.CheckedFiles
+import moilang.library.text.Strings
+import moilang.library.core.Success
+import moilang.library.core.Failure
+import mpkg.RegistryHttp
+
+/// The bootstrap VM supports local, single-writer projects. Native builds
+/// additionally lock the registry index before reading it and use rename.
+class RegistryTransport {
+    private var files: CheckedFiles
+    private var http: RegistryHttp
+    private var broken: bool = false
+    private var locked: string = ""
+
+    public constructor() {
+        files = CheckedFiles()
+        http = RegistryHttp((args: string[], body: string) -> CheckedProcess().capture("/usr/bin/curl", args, body).valueOr(""))
+    }
+
+    public method failed(): bool { return broken || this.http.failed() }
+
+    private method remote(path: string): bool {
+        return Strings.contains(path, "://")
+    }
+
+    public method exists(path: string): bool {
+        if this.remote(path) { return this.http.exists(path) }
+        if this.files.supportsAtomicReplace() {
+            return match this.files.metadata(path) {
+                Success(info) -> true,
+                Failure(error) -> this.unavailable(error.missing())
+            }
+        }
+        return Runtime.fileExists(path)
+    }
+
+    private method unavailable(missing: bool): bool {
+        if !missing { broken = true }
+        return false
+    }
+
+    public method read(path: string): string {
+        if this.remote(path) { return this.http.read(path) }
+        if this.files.supportsAtomicReplace() {
+            let data = this.files.readText(path)
+            if !data.isSuccess() { broken = true }
+            return data.valueOr("")
+        }
+        if Runtime.fileExists(path) { return bytesText(Runtime.readBytes(path)) }
+        broken = true
+        return ""
+    }
+
+    public method write(path: string, value: string): bool {
+        if this.failed() { return false }
+        if this.remote(path) { return this.http.write(path, value) }
+        if this.files.supportsAtomicReplace() {
+            return Runtime.writeText(path + ".next", value) && this.files.replaceNext(path)
+        }
+        return Runtime.writeText(path, value)
+    }
+
+    public method begin(path: string): bool {
+        if this.remote(path) { return this.http.begin(path) }
+        if !this.files.supportsAtomicReplace() || locked == path { return true }
+        if !this.files.lockForProcess(path + ".lock") { return false }
+        locked = path
+        return true
+    }
+
+    public method end(path: string): void {
+        if this.remote(path) { this.http.end() }
+    }
+}

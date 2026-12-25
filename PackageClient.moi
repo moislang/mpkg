@@ -1,0 +1,166 @@
+package mpkg
+
+import moilang.library.io.Console
+import moilang.library.runtime.Runtime
+import mpkg.PackageCatalog
+import mpkg.PackageLock
+import mpkg.PackageRegistry
+import mpkg.RegistryTransport
+
+class PackageClient {
+    // One CLI process owns one registry lock, including repeated operations.
+    private var transport: RegistryTransport
+
+    public constructor() { transport = RegistryTransport() }
+
+    private method help(): void {
+        Console.printline("usage: mpkg <command> [options]")
+        Console.printline("  init [name] | new <name> | metadata --format-version 1")
+        Console.printline("  check | build | run | test [--locked] [--offline] [--package root] [--plan] [--release] [-- args...]")
+        Console.printline("  add <name> <version-or-caret>")
+        Console.printline("  update")
+        Console.printline("  fetch [--offline] [--locked]")
+        Console.printline("  publish <name> <version> <File.moi>...")
+        Console.printline("  search [name-fragment]")
+        Console.printline("  withdraw <name> <version>")
+    }
+
+    private method error(message: string): int {
+        Console.printline("mpkg: " + message)
+        return 1
+    }
+
+    private method registry(): PackageRegistry {
+        return PackageRegistry(Runtime.environment("MOIL_REGISTRY"), transport)
+    }
+
+    private method direct(folder: string): string {
+        if Runtime.fileExists(folder + "mod.deps") { return bytesText(Runtime.readBytes(folder + "mod.deps")) }
+        return ""
+    }
+
+    /// Materialize each export only after validating the whole lock.
+    private method cache(folder: string, source: PackageRegistry, rows: string[], offline: bool): int {
+        let catalog = PackageCatalog()
+        let store = PackageLock()
+        var i = 0
+        while i < rows.len() {
+            let fields = catalog.split(rows[i], 32)
+            let symbols = catalog.split(fields[2], 44)
+            let hashes = catalog.split(fields[3], 44)
+            var j = 0
+            while j < symbols.len() {
+                let file = store.blob(symbols[j], hashes[j])
+                if !store.verified(folder + file, hashes[j]) {
+                    if offline || !source.fetchFile(file, hashes[j], folder + file) {
+                        return this.error("missing or corrupt source for " + fields[0] + "." + symbols[j])
+                    }
+                }
+                j = j + 1
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    /// Stage the complete dependency closure before changing either project file.
+    private method update(folder: string, request: string, changeManifest: bool): int {
+        let catalog = PackageCatalog()
+        let fields = catalog.split(request, 32)
+        if !catalog.requirements(fields, 0) { return this.error("invalid mod.deps") }
+        let source = this.registry()
+        var pinned = ""
+        if fields.len() > 0 {
+            if !source.load() { return this.error("invalid registry index or missing MOIL_REGISTRY") }
+            pinned = source.resolve(request)
+            if pinned == "" { return this.error("no compatible release or cyclic dependencies") }
+        }
+        let rows = catalog.split(pinned, 10)
+        if !PackageLock().matches(rows, request, pinned) { return this.error("invalid resolved lock") }
+        if this.cache(folder, source, rows, false) != 0 { return 1 }
+        let io = RegistryTransport()
+        let previous = this.direct(folder)
+        if changeManifest && !io.write(folder + "mod.deps", request) { return this.error("cannot write mod.deps") }
+        if !io.write(folder + "mod.lock", pinned) {
+            if changeManifest && !io.write(folder + "mod.deps", previous) { return this.error("cannot restore mod.deps") }
+            return this.error("cannot write mod.lock")
+        }
+        return 0
+    }
+
+    private method add(name: string, version: string): int {
+        let catalog = PackageCatalog()
+        if !catalog.validName(name) || catalog.version(version, true) < 0 {
+            return this.error("invalid package name or constraint")
+        }
+        let fields = catalog.split(this.direct(""), 32)
+        if !catalog.requirements(fields, 0) { return this.error("invalid mod.deps") }
+        var request = ""
+        var i = 0
+        while i < fields.len() {
+            if fields[i] != name { request = request + fields[i] + " " + fields[i + 1] + "\n" }
+            i = i + 2
+        }
+        return this.update("", request + name + " " + version + "\n", true)
+    }
+
+    public method fetch(offline: bool, locked: bool): int {
+        return this.fetchAt("", offline, locked)
+    }
+
+    public method fetchAt(folder: string, offline: bool, locked: bool): int {
+        if !Runtime.fileExists(folder + "mod.deps") { return 0 }
+        let request = this.direct(folder)
+        if !Runtime.fileExists(folder + "mod.lock") {
+            if locked || offline { return this.error("missing mod.lock") }
+            return this.update(folder, request, false)
+        }
+        let pinned = bytesText(Runtime.readBytes(folder + "mod.lock"))
+        let catalog = PackageCatalog()
+        let rows = catalog.split(pinned, 10)
+        if !PackageLock().matches(rows, request, pinned) { return this.error("invalid or stale lock, run mpkg update") }
+        return this.cache(folder, this.registry(), rows, offline)
+    }
+
+    private method fetchCommand(args: string[]): int {
+        var offline = false
+        var locked = false
+        var i = 1
+        while i < args.len() {
+            if args[i] == "--offline" && !offline { offline = true }
+            else if args[i] == "--locked" && !locked { locked = true }
+            else { this.help(); return 2 }
+            i = i + 1
+        }
+        return this.fetch(offline, locked)
+    }
+
+    public method run(args: string[]): int {
+        if args.len() == 0 { this.help(); return 2 }
+        let command = args[0]
+        if (command == "--help" || command == "-h" || command == "help") && args.len() == 1 {
+            this.help()
+            return 0
+        }
+        if command == "search" && args.len() <= 2 {
+            if args.len() == 2 { return this.registry().search(args[1]) }
+            return this.registry().search("")
+        }
+        if command == "withdraw" && args.len() == 3 {
+            var empty: string[] = []
+            return this.registry().change(args, empty)
+        }
+        if command == "publish" && args.len() >= 4 && args.len() <= 67 {
+            let fields = PackageCatalog().split(this.direct(""), 32)
+            return this.registry().change(args, fields)
+        }
+        if command == "fetch" || (command == "add" && args.len() == 3) || (command == "update" && args.len() == 1) {
+            if !Runtime.fileExists("moislang.properties") { return this.error("missing moislang.properties") }
+            if command == "fetch" { return this.fetchCommand(args) }
+            if command == "add" { return this.add(args[1], args[2]) }
+            return this.update("", this.direct(""), false)
+        }
+        this.help()
+        return 2
+    }
+}

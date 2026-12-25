@@ -1,0 +1,203 @@
+package mpkg
+
+import moilang.library.runtime.Runtime
+import moilang.library.io.Console
+import moilang.library.runtime.process.CheckedProcess
+import moilang.library.serialization.json.JsonWriter
+import moilang.library.text.Strings
+import mpkg.PackageCatalog
+import mpkg.PackageClient
+import mpkg.Project
+
+class ProjectCommands {
+    private var members: Project[] = []
+    private var offline: bool = false
+    private var locked: bool = false
+    private var plan: bool = false
+    private var release: bool = false
+    private var selected: string = ""
+    private var options: string[] = []
+
+    private method error(message: string): int {
+        Console.printline("mpkg: " + message)
+        return 1
+    }
+
+    private method usage(): int {
+        Console.printline("usage: mpkg init [name] | new <name> | metadata --format-version 1")
+        Console.printline("       mpkg build|check|run|test [--locked] [--offline] [--package root] [--plan] [--release] [-- args...]")
+        return 2
+    }
+
+    private method create(args: string[]): int {
+        let fresh = args[0] == "new"
+        if args.len() > 2 || (fresh && args.len() != 2) { return this.usage() }
+        var name = "app"
+        if args.len() == 2 { name = args[1] }
+        let root = bytesToRoot(name)
+        if !PackageCatalog().validName(root) { return this.error("invalid project name") }
+        var folder = ""
+        if fresh {
+            if !Project.relative(name) { return this.error("invalid project directory") }
+            let status = CheckedProcess().run("/bin/mkdir",[name])
+            if status.valueOr(1) != 0 { return this.error("cannot create directory, use mpkg init in an empty directory") }
+            folder = name + "/"
+        }
+        let path = folder + "moislang.properties"
+        let main = folder + "Main.moi"
+        if Runtime.fileExists(path) || Runtime.fileExists(main) { return this.error("project files already exist") }
+        let properties = "project.name = " + name + "\nproject.version = 0.1.0\nroot.package = " + root + "\nsource.dir = .\n"
+        if !Runtime.writeText(path,properties) { return this.error("cannot write " + path) }
+        if !Runtime.writeText(main,"package " + root + "\n\nfunc main(): int { return 0 }\n") { return this.error("cannot write " + main) }
+        return 0
+    }
+
+    private method bytesToRoot(name: string): string {
+        var bytes = textBytes(name)
+        var i = 0
+        while i < bytes.len() {
+            if bytes[i] == 45 { bytes[i] = 95 }
+            i = i + 1
+        }
+        return bytesText(bytes)
+    }
+
+    private method parse(args: string[]): bool {
+        let command = args[0]
+        var format = false
+        var i = 1
+        while i < args.len() {
+            let word = args[i]
+            if word == "--locked" && !this.locked { this.locked = true }
+            else if word == "--offline" && !this.offline { this.offline = true }
+            else if word == "--plan" && !this.plan && command != "metadata" { this.plan = true }
+            else if word == "--release" && command == "build" && !this.release { this.release = true }
+            else if word == "--package" && this.selected == "" && i + 1 < args.len() {
+                i = i + 1
+                this.selected = args[i]
+                if !PackageCatalog().validName(this.selected) { return false }
+            } else if word == "--format-version" && !format && command == "metadata" && i + 1 < args.len() {
+                i = i + 1
+                if args[i] != "1" { return false }
+                format = true
+            } else if word == "--" && command != "metadata" {
+                i = i + 1
+                while i < args.len() {
+                    this.options.push(args[i])
+                    i = i + 1
+                }
+            } else { return false }
+            i = i + 1
+        }
+        return true
+    }
+
+    private method workspace(): bool {
+        var paths: string[] = ["."]
+        if Runtime.fileExists("mpkg.workspace") {
+            paths = PackageCatalog().split(bytesText(Runtime.readBytes("mpkg.workspace")),10)
+        }
+        var roots: string[] = []
+        var i = 0
+        while i < paths.len() {
+            let path = Strings.trimAscii(paths[i])
+            if !Project.relative(path) { return false }
+            var prefix = ""
+            if path != "." { prefix = path + "/" }
+            let member = Project(prefix)
+            if !member.load() { return false }
+            var j = 0
+            while j < roots.len() {
+                if roots[j] == member.root { return false }
+                j = j + 1
+            }
+            roots.push(member.root)
+            if this.selected == "" || this.selected == member.root { this.members.push(member) }
+            i = i + 1
+        }
+        return this.members.len() > 0
+    }
+
+    private method invocation(command: string, project: Project): string[] {
+        var args: string[] = []
+        args.push(command)
+        if command == "test" {
+            var directory = project.folder + project.source
+            if project.source == "." && project.folder != "" { directory = project.folder }
+            args.push(directory)
+        } else { args.push(project.entry()) }
+        if this.release {
+            args.push("--opt")
+            args.push("speed")
+        }
+        var i = 0
+        while i < this.options.len() {
+            args.push(this.options[i])
+            i = i + 1
+        }
+        return args
+    }
+
+    private method describe(command: string): int {
+        let writer = JsonWriter()
+        writer.initialize()
+        writer.beginObject()
+        writer.putKey("formatVersion")
+        writer.writeInteger(1)
+        if this.plan { writer.putKey("commands") }
+        else { writer.putKey("members") }
+        writer.beginArray()
+        var i = 0
+        while i < this.members.len() {
+            let member = this.members[i]
+            if this.plan {
+                let args = this.invocation(command,member)
+                writer.beginArray()
+                var j = 0
+                while j < args.len() {
+                    writer.putText(args[j])
+                    j = j + 1
+                }
+                writer.endArray()
+            } else { member.metadata(writer) }
+            i = i + 1
+        }
+        writer.endArray()
+        writer.endObject()
+        if !writer.isValid() { return this.error("cannot encode project information") }
+        Console.printline(bytesText(writer.takeBytes()))
+        return 0
+    }
+
+    public method run(args: string[]): int {
+        if args.len() == 0 { return this.usage() }
+        let command = args[0]
+        if command == "init" || command == "new" { return this.create(args) }
+        if !this.parse(args) { return this.usage() }
+        if !this.workspace() { return this.error("invalid or missing project, workspace or package selection") }
+        if this.members.len() > 1 && (command == "run" || this.options.len() > 0) {
+            return this.error("select one workspace member with --package")
+        }
+        var i = 0
+        while i < this.members.len() {
+            let member = this.members[i]
+            if command != "metadata" && command != "test" && !Runtime.fileExists(member.entry()) {
+                return this.error("missing " + member.entry())
+            }
+            if PackageClient().fetchAt(member.folder,this.offline,this.locked) != 0 { return 1 }
+            i = i + 1
+        }
+        if command == "metadata" || this.plan { return this.describe(command) }
+        let compiler = Runtime.environment("MOIL")
+        if !Strings.startsWith(compiler,"/") { return this.error("set MOIL to an absolute compiler path or use --plan") }
+        i = 0
+        while i < this.members.len() {
+            let member = this.members[i]
+            let status = CheckedProcess().run(compiler,this.invocation(command,member))
+            if !status.isSuccess() { return this.error("cannot launch Moil on this host, use --plan") }
+            if status.valueOr(1) != 0 { return status.valueOr(1) }
+            i = i + 1
+        }
+        return 0
+    }
+}
