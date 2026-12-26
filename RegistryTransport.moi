@@ -1,6 +1,6 @@
 package mpkg
 
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.files.Files
 import moilang.library.runtime.process.CheckedProcess
 import moilang.library.runtime.files.CheckedFiles
 import moilang.library.text.Strings
@@ -35,7 +35,7 @@ class RegistryTransport {
                 Failure(error) -> this.unavailable(error.missing())
             }
         }
-        return Runtime.fileExists(path)
+        return Files.exists(path)
     }
 
     private method unavailable(missing: bool): bool {
@@ -50,7 +50,7 @@ class RegistryTransport {
             if !data.isSuccess() { broken = true }
             return data.valueOr("")
         }
-        if Runtime.fileExists(path) { return bytesText(Runtime.readBytes(path)) }
+        if Files.exists(path) { return bytesText(Files.readBytes(path)) }
         broken = true
         return ""
     }
@@ -59,9 +59,9 @@ class RegistryTransport {
         if this.failed() { return false }
         if this.remote(path) { return this.http.write(path, value) }
         if this.files.supportsAtomicReplace() {
-            return Runtime.writeText(path + ".next", value) && this.files.replaceNext(path)
+            return Files.writeText(path + ".next", value) && this.files.replaceNext(path)
         }
-        return Runtime.writeText(path, value)
+        return Files.writeText(path, value)
     }
 
     public method begin(path: string): bool {

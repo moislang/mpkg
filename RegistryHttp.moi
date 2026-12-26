@@ -1,6 +1,6 @@
 package mpkg
 
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.variables.EnvironmentVariables
 import moilang.library.text.Strings
 
 /// One operation at a time. Only 404 denotes an absent object. The caller
@@ -27,15 +27,15 @@ class RegistryHttp {
     }
 
     public method begin(path: string): bool {
-        let root = Runtime.environment("MOIL_REGISTRY")
+        let root = EnvironmentVariables.get("MOIL_REGISTRY")
         if !Strings.startsWith(root, "https://") || indexPath != "" { return this.fail() }
         if path != root + "/index" && !(Strings.endsWith(root, "/") && path == root + "index") { return this.fail() }
-        let endpoint = Runtime.environment("MOIL_BKTREGISTRY_ENDPOINT")
+        let endpoint = EnvironmentVariables.get("MOIL_BKTREGISTRY_ENDPOINT")
         signed = endpoint != ""
         if signed {
-            if root != endpoint || Runtime.environment("MOIL_BKTREGISTRY_ACCESS_KEY_ID") == "" ||
-               Runtime.environment("MOIL_BKTREGISTRY_SECRET_ACCESS_KEY") == "" { return this.fail() }
-        } else if Runtime.environment("MOIL_REGISTRY_TOKEN") == "" { return this.fail() }
+            if root != endpoint || EnvironmentVariables.get("MOIL_BKTREGISTRY_ACCESS_KEY_ID") == "" ||
+               EnvironmentVariables.get("MOIL_BKTREGISTRY_SECRET_ACCESS_KEY") == "" { return this.fail() }
+        } else if EnvironmentVariables.get("MOIL_REGISTRY_TOKEN") == "" { return this.fail() }
         indexPath = path
         condition = ""
         return true
@@ -63,7 +63,7 @@ class RegistryHttp {
         if broken || textBytes(path).len() > 2048 { return "" }
         if !Strings.startsWith(path, "https://") && !Strings.startsWith(path, "http://") { return "" }
         if indexPath != "" {
-            let root = Runtime.environment("MOIL_REGISTRY")
+            let root = EnvironmentVariables.get("MOIL_REGISTRY")
             var prefix = root
             if !Strings.endsWith(root, "/") { prefix = root + "/" }
             if !Strings.startsWith(path, prefix) { return "" }

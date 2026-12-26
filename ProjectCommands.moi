@@ -1,6 +1,7 @@
 package mpkg
 
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.files.Files
+import moilang.library.runtime.variables.EnvironmentVariables
 import moilang.library.io.Console
 import moilang.library.runtime.process.CheckedProcess
 import mpkg.Yaml
@@ -49,10 +50,10 @@ class ProjectCommands {
         }
         let path = folder + "mpkg.yaml"
         let main = folder + "Main.moi"
-        if Runtime.fileExists(folder + "moislang.properties") || Runtime.fileExists(path) || Runtime.fileExists(main) { return this.error("project files already exist") }
+        if Files.exists(folder + "moislang.properties") || Files.exists(path) || Files.exists(main) { return this.error("project files already exist") }
         let yaml = "formatVersion: 1\nname: " + Yaml.quote(name) + "\nversion: \"0.1.0\"\nrootPackage: " + Yaml.quote(root) + "\nsourceDir: \".\"\n"
-        if !Runtime.writeText(path,yaml) || !Project(folder).load() { return this.error("cannot prepare " + path) }
-        if !Runtime.writeText(main,"package " + root + "\n\nfunc main(): int { return 0 }\n") { return this.error("cannot write " + main) }
+        if !Files.writeText(path,yaml) || !Project(folder).load() { return this.error("cannot prepare " + path) }
+        if !Files.writeText(main,"package " + root + "\n\nfunc main(): int { return 0 }\n") { return this.error("cannot write " + main) }
         return 0
     }
 
@@ -98,8 +99,8 @@ class ProjectCommands {
 
     private method workspace(): bool {
         var paths: string[] = ["."]
-        if Runtime.fileExists("mpkg.workspace") {
-            paths = PackageCatalog().split(bytesText(Runtime.readBytes("mpkg.workspace")),10)
+        if Files.exists("mpkg.workspace") {
+            paths = PackageCatalog().split(bytesText(Files.readBytes("mpkg.workspace")),10)
         }
         var roots: string[] = []
         var i = 0
@@ -177,14 +178,14 @@ class ProjectCommands {
         var i = 0
         while i < this.members.len() {
             let member = this.members[i]
-            if command != "metadata" && command != "test" && !Runtime.fileExists(member.entry()) {
+            if command != "metadata" && command != "test" && !Files.exists(member.entry()) {
                 return this.error("missing " + member.entry())
             }
             if PackageClient().fetchAt(member.folder,this.offline,this.locked) != 0 { return 1 }
             i = i + 1
         }
         if command == "metadata" || this.plan { return this.describe(command) }
-        let compiler = Runtime.environment("MOIL")
+        let compiler = EnvironmentVariables.get("MOIL")
         if !Strings.startsWith(compiler,"/") { return this.error("set MOIL to an absolute compiler path or use --plan") }
         i = 0
         while i < this.members.len() {

@@ -1,7 +1,8 @@
 package mpkg
 
 import moilang.library.io.Console
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.files.Files
+import moilang.library.runtime.variables.EnvironmentVariables
 import mpkg.PackageCatalog
 import mpkg.Project
 import mpkg.PackageLock
@@ -33,19 +34,19 @@ class PackageClient {
     }
 
     private method registry(): PackageRegistry {
-        var root = Runtime.environment("MOIL_REGISTRY")
-        let mirror = Runtime.environment("MPKG_VM_MIRROR")
+        var root = EnvironmentVariables.get("MOIL_REGISTRY")
+        let mirror = EnvironmentVariables.get("MPKG_VM_MIRROR")
         if mirror != "" { root = mirror }
         if root == "" { root = "https://pub-aad4f2f2b08d47fe9c3ea1c04b421152.r2.dev/v1" }
         return PackageRegistry(root,transport)
     }
 
     private method publisher(): PackageRegistry {
-        return PackageRegistry(Runtime.environment("MOIL_REGISTRY"), transport)
+        return PackageRegistry(EnvironmentVariables.get("MOIL_REGISTRY"), transport)
     }
 
     private method direct(folder: string): string {
-        if Runtime.fileExists(folder + "mod.deps") { return bytesText(Runtime.readBytes(folder + "mod.deps")) }
+        if Files.exists(folder + "mod.deps") { return bytesText(Files.readBytes(folder + "mod.deps")) }
         return ""
     }
 
@@ -91,7 +92,7 @@ class PackageClient {
         let io = RegistryTransport()
         let previous = this.direct(folder)
         let project = Project(folder)
-        let yaml = changeManifest && Runtime.fileExists(folder + "mpkg.yaml")
+        let yaml = changeManifest && Files.exists(folder + "mpkg.yaml")
         var original = ""
         if yaml {
             if !project.load() { return this.error("invalid mpkg.yaml") }
@@ -132,13 +133,13 @@ class PackageClient {
     }
 
     public method fetchAt(folder: string, offline: bool, locked: bool): int {
-        if !Runtime.fileExists(folder + "mod.deps") { return 0 }
+        if !Files.exists(folder + "mod.deps") { return 0 }
         let request = this.direct(folder)
-        if !Runtime.fileExists(folder + "mod.lock") {
+        if !Files.exists(folder + "mod.lock") {
             if locked || offline { return this.error("missing mod.lock") }
             return this.update(folder, request, false)
         }
-        let pinned = bytesText(Runtime.readBytes(folder + "mod.lock"))
+        let pinned = bytesText(Files.readBytes(folder + "mod.lock"))
         let catalog = PackageCatalog()
         let rows = catalog.split(pinned, 10)
         if !PackageLock().matches(rows, request, pinned) { return this.error("invalid or stale lock, run mpkg update") }
@@ -187,13 +188,13 @@ class PackageClient {
             return this.publisher().change(release,fields)
         }
         if command == "publish" && args.len() >= 4 && args.len() <= 67 {
-            if Runtime.fileExists("mpkg.yaml") && !Project("").load() { return this.error("invalid mpkg.yaml") }
+            if Files.exists("mpkg.yaml") && !Project("").load() { return this.error("invalid mpkg.yaml") }
             let fields = PackageCatalog().split(this.direct(""), 32)
             return this.publisher().change(args, fields)
         }
         if command == "fetch" || (command == "add" && (args.len() == 2 || args.len() == 3)) || (command == "update" && args.len() == 1) {
-            if Runtime.fileExists("mpkg.yaml") && !Project("").load() { return this.error("invalid mpkg.yaml") }
-            if !Runtime.fileExists("moislang.properties") { return this.error("missing moislang.properties") }
+            if Files.exists("mpkg.yaml") && !Project("").load() { return this.error("invalid mpkg.yaml") }
+            if !Files.exists("moislang.properties") { return this.error("missing moislang.properties") }
             if command == "fetch" { return this.fetchCommand(args) }
             if command == "add" && args.len() == 2 {
                 if !PackageCatalog().validName(args[1]) { return this.error("invalid package name") }

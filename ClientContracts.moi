@@ -1,6 +1,7 @@
 package mpkg
 
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.files.Files
+import moilang.library.runtime.variables.EnvironmentVariables
 import moilang.library.text.Strings
 import mpkg.PackageClient
 import mpkg.PackageLock
@@ -9,50 +10,50 @@ import mpkg.PackageDigest
 // Run inside a fresh temporary directory containing only an empty registry/.
 // Leave the final application available for an independent offline compiler run.
 func main(): int {
-    if Runtime.environment("MOIL_REGISTRY") != "registry" || Runtime.fileExists("registry/index") ||
-       Runtime.fileExists("Main.moi") || Runtime.fileExists("moislang.properties") ||
-       Runtime.fileExists("mod.deps") || Runtime.fileExists("mod.lock") ||
-       Runtime.fileExists("Values.moi") || Runtime.fileExists("Answer.moi") || Runtime.fileExists("Extra.moi") { return 2 }
+    if EnvironmentVariables.get("MOIL_REGISTRY") != "registry" || Files.exists("registry/index") ||
+       Files.exists("Main.moi") || Files.exists("moislang.properties") ||
+       Files.exists("mod.deps") || Files.exists("mod.lock") ||
+       Files.exists("Values.moi") || Files.exists("Answer.moi") || Files.exists("Extra.moi") { return 2 }
 
     let client = PackageClient()
     let base = "package demo.base\nclass Values { public constructor() {} public method value(): int { return 40 } }\n"
     let source = "package demo.math\nimport demo.base.Values\nclass Answer { public constructor() {} public method value(): int { return Values().value() } }\n"
     let extra = "package demo.math\nclass Extra { public constructor() {} public method value(): int { return 2 } }\n"
     let app = "package example\nimport demo.math.Answer\nimport demo.math.Extra\nfunc main(): int { return Answer().value() + Extra().value() }\n"
-    if !Runtime.writeText("Values.moi", base) || !Runtime.writeText("Answer.moi", source) ||
-       !Runtime.writeText("Extra.moi", extra) || !Runtime.writeText("Main.moi", app) ||
-       !Runtime.writeText("moislang.properties", "root.package = example\n") { return 3 }
+    if !Files.writeText("Values.moi", base) || !Files.writeText("Answer.moi", source) ||
+       !Files.writeText("Extra.moi", extra) || !Files.writeText("Main.moi", app) ||
+       !Files.writeText("moislang.properties", "root.package = example\n") { return 3 }
 
     if client.run(["publish", "demo.base", "1.0.0", "Values.moi"]) != 0 { return 4 }
     if client.run(["publish", "demo.base", "1.0.0", "Values.moi"]) != 1 { return 5 }
     if client.run(["publish", "demo.other", "1.0.0", "Values.moi"]) != 1 { return 6 }
-    if !Runtime.writeText("mod.deps", "demo.base ^1.0.0\n") { return 7 }
+    if !Files.writeText("mod.deps", "demo.base ^1.0.0\n") { return 7 }
     if client.run(["fetch", "--locked"]) != 1 { return 8 }
     if client.run(["publish", "demo.math", "1.0.0", "Answer.moi", "Answer.moi"]) != 1 { return 9 }
     if client.run(["publish", "demo.math", "1.0.0", "Answer.moi", "Extra.moi"]) != 0 { return 10 }
     if client.run(["search", "math"]) != 0 { return 11 }
-    if !Runtime.writeText("mod.deps", "") { return 12 }
+    if !Files.writeText("mod.deps", "") { return 12 }
     if client.run(["add", "demo.math", "^1.0.0"]) != 0 { return 13 }
-    let pinned = Runtime.readText("mod.lock")
+    let pinned = Files.readText("mod.lock")
     if !Strings.startsWith(pinned, "demo.math 1.0.0 Answer,Extra ") || !Strings.contains(pinned, "\ndemo.base 1.0.0 Values ") { return 14 }
     if client.run(["add", "demo.base", "2.0.0"]) != 1 { return 15 }
-    if Runtime.readText("mod.deps") != "demo.math ^1.0.0\n" || Runtime.readText("mod.lock") != pinned { return 16 }
+    if Files.readText("mod.deps") != "demo.math ^1.0.0\n" || Files.readText("mod.lock") != pinned { return 16 }
 
     let digest = PackageDigest().digest(textBytes(base))
     let file = PackageLock().blob("Values", digest)
-    if !Runtime.writeText(file, "corrupt") { return 17 }
+    if !Files.writeText(file, "corrupt") { return 17 }
     if client.run(["fetch", "--offline", "--locked"]) != 1 { return 18 }
-    if !Runtime.writeText("registry/" + file, "corrupt") { return 19 }
+    if !Files.writeText("registry/" + file, "corrupt") { return 19 }
     if client.run(["fetch", "--locked"]) != 1 { return 20 }
-    if !Runtime.writeText("registry/" + file, base) { return 21 }
+    if !Files.writeText("registry/" + file, base) { return 21 }
     if client.run(["fetch", "--locked"]) != 0 || !PackageLock().verified(file, digest) { return 22 }
-    if !Runtime.writeText("mod.deps", "demo.math 2.0.0\n") { return 23 }
+    if !Files.writeText("mod.deps", "demo.math 2.0.0\n") { return 23 }
     if client.run(["fetch", "--locked"]) != 1 { return 24 }
-    if !Runtime.writeText("mod.deps", "demo.math ^1.0.0\n") { return 25 }
+    if !Files.writeText("mod.deps", "demo.math ^1.0.0\n") { return 25 }
     if client.run(["update"]) != 0 { return 26 }
     if client.run(["withdraw", "demo.math", "1.0.0"]) != 0 { return 27 }
     if client.run(["publish", "demo.math", "1.0.0", "Answer.moi", "Extra.moi"]) != 1 { return 28 }
     if client.run(["update"]) != 1 { return 29 }
-    if client.run(["fetch", "--locked", "--offline"]) != 0 || Runtime.readText("mod.lock") != pinned { return 30 }
+    if client.run(["fetch", "--locked", "--offline"]) != 0 || Files.readText("mod.lock") != pinned { return 30 }
     return 0
 }

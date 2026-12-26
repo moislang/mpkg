@@ -1,7 +1,7 @@
 package mpkg
 import mpkg.PackageCatalog
 import mpkg.PackageDigest
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.files.Files
 
 // Shared read-only contract for consumers of a project-local lock.
 class PackageLock {
@@ -12,7 +12,7 @@ class PackageLock {
     public method verified(path: string, expected: string): bool {
         let hash = PackageDigest()
         let catalog = PackageCatalog()
-        return Runtime.fileExists(path) && catalog.sameString(hash.digest(Runtime.readBytes(path)),expected)
+        return Files.exists(path) && catalog.sameString(hash.digest(Files.readBytes(path)),expected)
     }
 
     // The wire order is first discovery: direct roots, then each row's

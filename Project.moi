@@ -1,6 +1,6 @@
 package mpkg
 
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.files.Files
 import moilang.library.text.Strings
 import mpkg.Yaml
 import mpkg.PackageCatalog
@@ -24,8 +24,8 @@ class Project {
 
     public method read(file: string): string {
         let path = this.folder + file
-        if !Runtime.fileExists(path) { return "" }
-        return bytesText(Runtime.readBytes(path))
+        if !Files.exists(path) { return "" }
+        return bytesText(Files.readBytes(path))
     }
 
     private method property(line: string): bool {
@@ -116,8 +116,8 @@ class Project {
     }
 
     public method load(): bool {
-        if Runtime.fileExists(this.folder + "mpkg.yaml") { this.manifest = "mpkg.yaml" }
-        if !Runtime.fileExists(this.folder + this.manifest) { return false }
+        if Files.exists(this.folder + "mpkg.yaml") { this.manifest = "mpkg.yaml" }
+        if !Files.exists(this.folder + this.manifest) { return false }
         let catalog = PackageCatalog()
         let lines = catalog.split(this.read(this.manifest),10)
         var nested = false
@@ -149,18 +149,18 @@ class Project {
         var body = marker + "project.name = " + this.name + "\nproject.version = " + this.version
         body = body + "\nroot.package = " + this.root + "\nsource.dir = " + this.source + "\n"
         if this.libraries != "" { body = body + "library.paths = " + this.libraries + "\n" }
-        if Runtime.fileExists(path) && !Strings.startsWith(current,marker) { return false }
+        if Files.exists(path) && !Strings.startsWith(current,marker) { return false }
         let generated = "# mod.deps generated from dependencies\n"
         if this.mapped || Strings.contains(current,generated) {
             let previous = this.read("mod.deps")
             if !Strings.contains(current,generated) && previous != "" && previous != this.request { return false }
-            if previous != this.request || !Runtime.fileExists(this.folder + "mod.deps") {
-                if !Runtime.writeText(this.folder + "mod.deps",this.request) { return false }
+            if previous != this.request || !Files.exists(this.folder + "mod.deps") {
+                if !Files.writeText(this.folder + "mod.deps",this.request) { return false }
             }
             if this.mapped { body = body + generated }
         }
         if current == body { return true }
-        return Runtime.writeText(path,body)
+        return Files.writeText(path,body)
     }
 
     public method entry(): string {
@@ -187,11 +187,11 @@ class Project {
         result = result + "\n    manifest: " + Yaml.quote(this.folder + this.manifest)
         result = result + "\n    libraryPaths: " + Yaml.quote(this.libraries)
         result = result + "\n    targets:"
-        if Runtime.fileExists(this.entry()) { result = result + "\n      - " + Yaml.quote(this.entry()) }
+        if Files.exists(this.entry()) { result = result + "\n      - " + Yaml.quote(this.entry()) }
         else { result = result + " []" }
         result = result + "\n" + this.dependencies(catalog.split(this.read("mod.deps"),32),0,"    ")
         result = result + "\n    packages:"
-        if !Runtime.fileExists(this.folder + "mod.deps") { return result + " []" }
+        if !Files.exists(this.folder + "mod.deps") { return result + " []" }
         let rows = catalog.split(this.read("mod.lock"),10)
         if rows.len() == 0 { return result + " []" }
         var i = 0

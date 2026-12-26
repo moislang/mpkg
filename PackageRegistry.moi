@@ -1,7 +1,8 @@
 package mpkg
 
 import moilang.library.io.Console
-import moilang.library.runtime.Runtime
+import moilang.library.runtime.files.Files
+import moilang.library.runtime.variables.EnvironmentVariables
 import moilang.library.text.Strings
 import mpkg.PackageCatalog
 import mpkg.PackageDigest
@@ -65,8 +66,8 @@ class PackageRegistry {
     // A VM host can fetch one missing object and retry the read-only command.
     // The original digest is always checked in Moi before cache insertion.
     private method requestFile(file: string): bool {
-        if location == Runtime.environment("MPKG_VM_MIRROR") && location != "" {
-            Runtime.writeText(this.path("request"),file)
+        if location == EnvironmentVariables.get("MPKG_VM_MIRROR") && location != "" {
+            Files.writeText(this.path("request"),file)
             return false
         }
         return !this.transport.failed()
@@ -160,8 +161,8 @@ class PackageRegistry {
         while i < args.len() {
             let sourcePath = args[i]
             let symbol = this.symbol(sourcePath)
-            if symbol == "" || !Runtime.fileExists(sourcePath) { return this.error("expected an existing .moi file") }
-            let data = Runtime.readBytes(sourcePath)
+            if symbol == "" || !Files.exists(sourcePath) { return this.error("expected an existing .moi file") }
+            let data = Files.readBytes(sourcePath)
             let source = bytesText(data)
             if !this.packageMatches(source, name) { return this.error("package mismatch in " + sourcePath) }
             let hash = PackageDigest().digest(data)
