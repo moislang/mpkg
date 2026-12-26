@@ -109,12 +109,12 @@ create `Answer.moi` and `Extra.moi` as follows.
 
 ```moi
 package demo.math
-class Answer { public constructor() {} public method value(): int { return 40 } }
+public class Answer { public constructor() {} public method value(): int { return 40 } }
 ```
 
 ```moi
 package demo.math
-class Extra { public constructor() {} public method value(): int { return 2 } }
+public class Extra { public constructor() {} public method value(): int { return 2 } }
 ```
 
 Publish with `mpkg publish demo.math 1.0.0 Answer.moi Extra.moi`.

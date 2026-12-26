@@ -16,9 +16,9 @@ func main(): int {
        Files.exists("Values.moi") || Files.exists("Answer.moi") || Files.exists("Extra.moi") { return 2 }
 
     let client = PackageClient()
-    let base = "package demo.base\nclass Values { public constructor() {} public method value(): int { return 40 } }\n"
-    let source = "package demo.math\nimport demo.base.Values\nclass Answer { public constructor() {} public method value(): int { return Values().value() } }\n"
-    let extra = "package demo.math\nclass Extra { public constructor() {} public method value(): int { return 2 } }\n"
+    let base = "package demo.base\npublic class Values { public constructor() {} public method value(): int { return 40 } }\n"
+    let source = "package demo.math\nimport demo.base.Values\npublic class Answer { public constructor() {} public method value(): int { return Values().value() } }\n"
+    let extra = "package demo.math\npublic class Extra { public constructor() {} public method value(): int { return 2 } }\n"
     let app = "package example\nimport demo.math.Answer\nimport demo.math.Extra\nfunc main(): int { return Answer().value() + Extra().value() }\n"
     if !Files.writeText("Values.moi", base) || !Files.writeText("Answer.moi", source) ||
        !Files.writeText("Extra.moi", extra) || !Files.writeText("Main.moi", app) ||
